@@ -191,6 +191,15 @@ def main(argv=None):
     items = gather(repo, cfg)
     print(f"repository {repo}: {len(items)} files managed; destination {dest}")
 
+    sys.path.insert(0, str(repo / "src"))
+    from lib import integrity                       # never skipped, not even by --no-lint: these are the accidents that cost the most time
+    problems = integrity.repo_problems(repo, cfg)
+    for sev, where, msg in problems:
+        print(f"  {sev}: {where}: {msg}")
+    if any(p[0] == "error" for p in problems):
+        print("STOPPED: this checkout is incomplete or inconsistent. Nothing was copied.")
+        return 1
+
     if not a.no_lint:
         errs, n = preflight_lint(items)
         for sev, cid, msg in errs:
@@ -202,6 +211,12 @@ def main(argv=None):
 
     work = tempfile.mkdtemp()
     zpath = build_zip_file(work)
+    zproblems = integrity.zip_problems(zpath, repo)
+    for sev, where, msg in zproblems:
+        print(f"  {sev}: {where}: {msg}")
+    if zproblems:
+        print("STOPPED: lakehouse.zip would be incomplete. Nothing was copied.")
+        return 1
     zdig = zip_digest(zpath)
 
     status = {"new": [], "changed": [], "same": []}

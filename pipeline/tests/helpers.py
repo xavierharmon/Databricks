@@ -1,4 +1,5 @@
 """Small helpers shared by the Spark tests that run the real pipeline. Plain functions, no pytest magic."""
+import os
 import shutil
 from pathlib import Path
 
@@ -10,6 +11,8 @@ PIPELINE_SCHEMAS = ("semantic", "gold", "gold_stage", "silver", "bronze", "gover
 def require_local_spark(spark):
     """Skip unless the session is POSITIVELY a local-master one. Anything we cannot identify as local counts as not throwaway,
     because callers drop schemas next."""
+    if "DATABRICKS_RUNTIME_VERSION" in os.environ or os.path.exists("/databricks"):
+        pytest.skip("running inside Databricks: this test drops the pipeline schemas, so it never runs here")
     try:
         local = str(spark.sparkContext.master).startswith("local")
     except Exception:  # noqa: BLE001  (Spark Connect / serverless has no sparkContext)
