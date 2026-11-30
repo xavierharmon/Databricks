@@ -77,12 +77,13 @@ def main(argv):
     args = [os.path.join(root, "tests")] + (["-c", ini] if ini else []) + ["--rootdir", root, "-p", "no:cacheprovider", "-ra"] + argv
     print("pytest " + " ".join(args))
     count = _Count()
+    if catalog:
+        from lib import test_log                  # imported BEFORE pytest runs, so `lib` is resolved from the zip and nothing a test adds to sys.path can shadow it
     rc = int(pytest.main(args, plugins=[count]))
     if rc == 0 and count.passed < min_passed:
         print(f"GATE FAILED: only {count.passed} test(s) passed, --min-passed requires {min_passed}. Skips are not passes.")
         rc = 1
     if catalog:                                   # leave a trace in the governance schema, pass or fail
-        from lib import test_log
         from pyspark.sql import SparkSession
         row = test_log.make_row(run_id or datetime.now().strftime("%Y%m%d%H%M%S"), " ".join(argv), count.passed, count.failed,
                                 count.errors, count.skipped, min_passed, rc, test_log.code_version(root))

@@ -84,3 +84,12 @@ def test_a_zip_missing_a_module_run_tool_asks_for_is_reported(copy, tmp_path):
             zf.write(f, f.relative_to(copy).as_posix())
     msgs = " | ".join(p[1] for p in errors(I.zip_problems(z, copy)))
     assert "toolkit/run_tests.py" in msgs and "lib/policy.py" in msgs
+
+
+def test_lib_and_lakehouse_come_from_the_same_artifact():
+    """Both from the checkout, or both from lakehouse.zip. A mix (for example `lib` from a stale synced src/ folder and `lakehouse` from a
+    newer zip) is how "cannot import name 'test_log' from 'lib'" happened in the workspace."""
+    import lakehouse
+    import lib
+    in_zip = lambda m: ".zip" in str(m.__file__)      # noqa: E731
+    assert in_zip(lib) == in_zip(lakehouse), f"mixed versions: lib is {lib.__file__} but lakehouse is {lakehouse.__file__}"

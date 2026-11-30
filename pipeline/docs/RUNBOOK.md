@@ -145,7 +145,7 @@ contracts and policy your pipeline runs from.
    Expect `1 passed`. If it fails with *no module named pytest*, the environment dependencies were not applied.
 4. **Full Tier B:** remove the `-k` pair. Expect **13 passed**: 9 runner-policy tests, 2 launcher tests and 2 Spark smoke tests `[expected: the first 10 were verified in your workspace on 2026-11-25; the 3 newer --require-tested tests were verified in a simulated Volume layout]`.
    Everything else **skips by design**: the tests that run the real pipeline and drop the pipeline schemas (golden numbers, bypass attempts, tix, check families, verification) refuse to run
-   unless the Spark session is positively local-master, and the app tests are ignored when there is no `app/` folder. If your run shows a different number, trust the output and set `--min-passed` to match. Measured by running your real `sync.yml` into a temp Volume with Databricks-style skipping: **13 passed, 24 skipped** `[sandbox-verified]`.
+   unless the Spark session is positively local-master, and the app tests are ignored when there is no `app/` folder. If your run shows a different number, trust the output and set `--min-passed` to match. Measured by running your real `sync.yml` into a temp Volume with Databricks-style skipping: **13 passed, about 19 skipped** `[sandbox-verified]`.
 5. **Read the result in the task output.** `-ra` prints the reason for every skip. A non-zero pytest exit fails the task. (`run_tool.py` exits only on
    failure, so you do not trip the `sys.exit(0)` problem.)
 
@@ -422,6 +422,7 @@ you have not read the dry run for.
 | Unknown marker error from pytest | `pytest.ini` now uses `--strict-markers`; the registered markers are `spark`, `slow` and `databricks` |
 | `STOPPED: this checkout is incomplete or inconsistent` from the sync | `lib/integrity.py` found a missing or empty stage file, a `sync.yml` without a required folder, or (second message) an incomplete `lakehouse.zip`. The lines above `STOPPED` name the file |
 | `ImportError: cannot import name 'bronze'` (or silver, semantic, report) | A stage file is missing from `lakehouse/stages/` or from `lakehouse.zip`. Restore it from git history (`git show <commit>:pipeline/lakehouse/stages/bronze.py`) |
+| `cannot import name 'test_log' from 'lib' (/Volumes/.../src/lib/__init__.py)` | The Volume's synced `src/lib` is stale and was shadowing the zip. `tests/conftest.py` now uses only the zip in the Volume; also confirm `deploy/sync.yml` still has the `src` entry so the folder refreshes |
 | The Volume's `lakehouse.zip` lacks something you know is in `main` | The sync task is reading another branch or an un-pulled Git folder. Open the sync task and check *Source > Branch* |
 | Run fails at setup with `policy error` | `policy/dq_actions.yml` failed validation: the message names the rule and the problem. Fix and re-sync |
 | An override seems ignored | Was the task started with `--env`? Check `governance.dq_action_overrides` for `expired_ignored`; check the env list in the override |

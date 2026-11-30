@@ -14,10 +14,15 @@ import pytest
 
 PIPELINE_ROOT = Path(__file__).resolve().parents[1]   # the pipeline/ folder
 # `lakehouse` lives in pipeline/, and `lib` lives in pipeline/src (the zip flattens it; a checkout does not).
-for p in (PIPELINE_ROOT / "src", PIPELINE_ROOT):
-    sys.path.insert(0, str(p))
-if (PIPELINE_ROOT / "tools").is_dir():        # repo checkout only: lets tests import tools such as verify_run (in the Volume they are in the zip)
-    sys.path.append(str(PIPELINE_ROOT / "tools"))
+# A repo checkout has the source next to the tests. The synced Volume has the SAME code inside lakehouse.zip, which run_tool.py puts on sys.path.
+# In the Volume the tests must exercise that zip (the artifact the pipeline really runs). A synced src/ or tools/ folder can be stale and would
+# SHADOW the zip (`lib` from an old src/lib, `lakehouse` from the new zip: "cannot import name 'test_log' from 'lib'"), so only a checkout adds them.
+IS_CHECKOUT = (PIPELINE_ROOT / "lakehouse").is_dir()
+if IS_CHECKOUT:
+    for p in (PIPELINE_ROOT / "src", PIPELINE_ROOT):
+        sys.path.insert(0, str(p))
+    if (PIPELINE_ROOT / "tools").is_dir():     # lets tests import tools such as verify_run
+        sys.path.append(str(PIPELINE_ROOT / "tools"))
 
 
 # The Streamlit app is not part of the synced runtime (no app/ in the Volume), so its tests exist only in the repo.
