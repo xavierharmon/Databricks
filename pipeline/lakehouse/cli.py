@@ -22,5 +22,8 @@ def add_common_args(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     p.add_argument("--env", default="", choices=["", "dev", "staging", "prod"],
                    help="which environment this run is. Data-quality action overrides in policy/dq_actions.yml apply ONLY when this is set "
                         "(no --env = the contracts' own actions, nothing overridden)")
+    p.add_argument("--require-tested", action="store_true",
+                   help="refuse to run unless governance.test_runs holds a PASSING test run for this exact code version (VERSION.json). "
+                        "Use for staging/prod: it stops a run that skipped the tests task")
     p.add_argument("--policy-file", help="override: the data-quality action policy (default <pipeline-root>/policy/dq_actions.yml)")
     return p

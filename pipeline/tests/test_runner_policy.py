@@ -18,6 +18,8 @@ class Harness:
     def __init__(self, monkeypatch, pipeline_root, fail=()):
         self.ran, self.logged, self.reported = [], [], []
         self.fail = set(fail)
+        self.tested_calls, self.untested = [], False
+        monkeypatch.setattr(runner, "assert_tested", self._tested)
         monkeypatch.setattr(runner, "ensure_objects", lambda ctx: None)
         monkeypatch.setattr(runner, "publish_contracts", lambda ctx: None)
         monkeypatch.setattr(runner, "log_step", lambda ctx, name, status, started, note="": self.logged.append((name, status)))
@@ -26,6 +28,11 @@ class Harness:
         monkeypatch.setattr(runner, "RUNNERS", fakes)
         self.argv_base = ["--catalog", "t", "--pipeline-root", str(pipeline_root), "--data-root", str(pipeline_root / "data"),
                           "--product", "fbl", "--local-mode", "--fail-on-rejects", "false"]
+
+    def _tested(self, ctx):
+        self.tested_calls.append(ctx.env)
+        if self.untested:
+            raise RuntimeError("no passing test run for this code version")
 
     def _fake(self, kind):
         def run(ctx, step):
@@ -91,3 +98,23 @@ def test_unknown_step_is_rejected_loudly(monkeypatch, pipeline_root):
     h = Harness(monkeypatch, pipeline_root)
     with pytest.raises(SystemExit, match="unknown step"):
         h.go("--steps", "silver:does_not_exist")
+
+
+# ---- --require-tested: the guard against running code that skipped the tests task -------------------------------------------------
+def test_require_tested_is_not_checked_unless_asked(monkeypatch, pipeline_root):
+    h = Harness(monkeypatch, pipeline_root)
+    assert h.go() == 0 and h.tested_calls == []
+
+
+def test_require_tested_lets_a_tested_run_through(monkeypatch, pipeline_root):
+    h = Harness(monkeypatch, pipeline_root)
+    assert h.go("--require-tested") == 0 and len(h.tested_calls) == 1
+
+
+def test_require_tested_stops_an_untested_run_before_any_step_and_still_reports(monkeypatch, pipeline_root):
+    h = Harness(monkeypatch, pipeline_root)
+    h.untested = True
+    assert h.go("--require-tested") == 1
+    assert h.status("tested") == "failed"                       # the refusal really happened (and was logged)
+    assert h.ran == [], "no pipeline step may run on untested code"
+    assert h.status("bronze:batting") == "skipped" and h.reported == [True]

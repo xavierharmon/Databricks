@@ -1,7 +1,10 @@
 """Tier B (local only): an override really reaches the rules the engine reads, and every decision is recorded.
 
-This test runs the real governance setup and publish_contracts against a throwaway local Spark. It is SKIPPED inside Databricks
-on purpose: publish_contracts overwrites governance.dq_rules, and a test must never do that to your real workspace.
+This test runs the real governance setup and publish_contracts against a throwaway local Spark. It DROPS the `governance` schema
+first, so it must never run anywhere that schema is real. Three independent guards, any one of which is enough to skip it:
+  1. the environment looks like Databricks (env var or /databricks folder);
+  2. the Spark session is not a local-master session (positive proof of "throwaway"; checked again inside the test, before any DDL);
+  3. the repo's sql/ folder is absent (it is not synced, so this is a synced-Volume layout).
 """
 import os
 from datetime import date, timedelta
@@ -12,6 +15,14 @@ pytest.importorskip("pyspark")
 pytestmark = [pytest.mark.spark,
               pytest.mark.skipif("DATABRICKS_RUNTIME_VERSION" in os.environ or os.path.exists("/databricks"),
                                  reason="writes governance.* tables: local Spark only")]
+
+
+def _is_throwaway(spark):
+    """True only for a local-master session. Anything we cannot positively identify as local counts as NOT throwaway."""
+    try:
+        return str(spark.sparkContext.master).startswith("local")
+    except Exception:  # noqa: BLE001  (Spark Connect / serverless has no sparkContext)
+        return False
 
 from lakehouse import governance as G          # noqa: E402
 from lakehouse.context import RunContext       # noqa: E402
@@ -37,6 +48,10 @@ def make_ctx(spark, contract_set, root, run_id, env, policy_path, definitions):
 
 
 def test_override_is_applied_recorded_and_scoped(spark, contract_set, pipeline_root, tmp_path):
+    if not _is_throwaway(spark):
+        pytest.skip("not a local-master Spark session: this test drops the governance schema, so it refuses to run")
+    if not (pipeline_root / "sql").is_dir():
+        pytest.skip("no sql/ folder: this looks like the synced Volume, not a repo checkout")
     spark.sql("DROP SCHEMA IF EXISTS governance CASCADE")
     rule = next(r for r in compile_all_rules(contract_set) if r["layer"] == "silver" and r["action"] == "quarantine")
     expires = (date.today() + timedelta(days=30)).isoformat()

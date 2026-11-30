@@ -15,7 +15,7 @@ from lakehouse import plan as planner
 from lakehouse.cli import add_common_args
 from lakehouse.context import make_context
 from lakehouse.contract_store import load_contracts, load_definitions
-from lakehouse.governance import ensure_objects, log_step, publish_contracts
+from lakehouse.governance import assert_tested, ensure_objects, log_step, publish_contracts
 from lakehouse.stages import bronze, gold, report, semantic, silver
 
 RUNNERS = {
@@ -164,6 +164,8 @@ def main(argv=None, spark=None, semantic_executor_factory=None):
                 log_step(ctx, name, "failed", started, f"{type(e).__name__}: {e}")
 
     execute("setup", lambda: ensure_objects(ctx))
+    if failure is None and ctx.require_tested:          # opt-in: stops a run that bypassed the tests task
+        execute("tested", lambda: assert_tested(ctx))
     if failure is None:
         execute("contracts", lambda: publish_contracts(ctx))
     startup_failed = failure is not None

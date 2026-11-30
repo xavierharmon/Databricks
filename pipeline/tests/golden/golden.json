@@ -1,0 +1,166 @@
+{
+ "_about": "Golden numbers: what the pipeline must produce on FIXED input. Do not edit by hand: regenerate with LAKEHOUSE_UPDATE_GOLDEN=1 (see docs/RUNBOOK.md, 'Changing a golden number') and review the diff.",
+ "_fixture": "fbl: data/fbl/*.csv as shipped. tix: tools/generate_tix_data.py --seed 7 (all other options default), batches 0..6 delivered with stage_landing --through 6. tix needs fbl built in the same run (tix.silver.participant depends on fbl.silver.team).",
+ "_verified": "reproduced the key numbers recorded from the Databricks workspace (2,319 ledger rows, fee revenue 26,846.06, profit 3,112.75, total earnings 29,958.81, closed 620 ever / 619 now) on local Spark 3.5.1",
+ "fbl": {
+  "gold_rows": {
+   "fbl_dim_player": 31,
+   "fbl_dim_team": 8,
+   "fbl_fact_batting": 53
+  },
+  "gold_sums": {
+   "fbl_dim_player": {
+    "height_in": "2281",
+    "weight_lb": "6987"
+   },
+   "fbl_dim_team": {
+    "founded_year": "16083"
+   },
+   "fbl_fact_batting": {
+    "ab": "24444",
+    "bb": "2583",
+    "doubles": "1083",
+    "g": "6949",
+    "h": "6302",
+    "hr": "808",
+    "plate_appearances_approx": "27027",
+    "rbi": "2251",
+    "sb": "636",
+    "season": "107246",
+    "singles": "4269",
+    "so": "5290",
+    "total_bases": "10093",
+    "triples": "142"
+   }
+  },
+  "silver_rejected": {
+   "batting": 30,
+   "player": 10,
+   "team": 6
+  },
+  "silver_rows_out": {
+   "batting": 53,
+   "player": 31,
+   "team": 8
+  }
+ },
+ "tix": {
+  "gold_rows": {
+   "tix_customer_person": 325,
+   "tix_customer_tag_affinity": 2322,
+   "tix_dim_customer": 325,
+   "tix_dim_event": 48,
+   "tix_fact_event_visit": 3103,
+   "tix_fact_order_payment_status": 824,
+   "tix_fact_purchase_journey": 1553,
+   "tix_fact_session_identity": 3241,
+   "tix_fact_ticket_transfer": 2319,
+   "tix_feature_plan_risk": 300,
+   "tix_feature_purchase_propensity": 1432
+  },
+  "gold_sums": {
+   "tix_customer_person": {},
+   "tix_customer_tag_affinity": {
+    "affinity_score": "27920",
+    "purchases": "3954",
+    "views": "8150"
+   },
+   "tix_dim_customer": {},
+   "tix_dim_event": {},
+   "tix_fact_event_visit": {
+    "ga_session_id": "5550609215159",
+    "price_at_visit": "265066.12"
+   },
+   "tix_fact_order_payment_status": {
+    "closed_ever": "620",
+    "closed_now": "619",
+    "is_plan": "300",
+    "net_paid": "117617.27",
+    "num_payments": "2823",
+    "payments_captured": "1856",
+    "total_amount": "139696.49"
+   },
+   "tix_fact_purchase_journey": {
+    "be_backs": "1649",
+    "days_to_purchase": "7498.2628",
+    "price_at_first_visit": "133600.14",
+    "price_at_purchase": "99933.54",
+    "price_drops_since_first_visit": "1089",
+    "purchased": "1157",
+    "visits": "3202"
+   },
+   "tix_fact_session_identity": {
+    "confidence_pct": "271310",
+    "ga_session_id": "5797045406159"
+   },
+   "tix_fact_ticket_transfer": {
+    "buyer_fee": "23059.04",
+    "cost_basis": "13576.64",
+    "fee_total": "26846.06",
+    "owned_inventory_profit": "3112.75",
+    "price": "194976.22",
+    "seller_fee": "3787.02",
+    "seller_payout": "191189.20",
+    "total_paid": "218035.26"
+   },
+   "tix_feature_plan_risk": {
+    "days_to_event": "16093.5629",
+    "label_mature": "76",
+    "label_reached_80": "108",
+    "num_payments": "2299",
+    "prior_orders": "667",
+    "prior_plan_orders": "157",
+    "total_amount": "47681.84"
+   },
+   "tix_feature_purchase_propensity": {
+    "days_to_event": "74955.0199",
+    "favorite_matches_event": "241",
+    "has_favorite": "981",
+    "label_bought_30d": "1016",
+    "label_mature": "760",
+    "price_at_first_visit": "123705.51",
+    "price_level_ratio": "1393.9770",
+    "prior_purchases": "3232",
+    "prior_purchases_same_sport": "819",
+    "prior_visits": "6348",
+    "prior_visits_same_sport": "1488",
+    "tenure_days": "241222"
+   }
+  },
+  "kpis": {
+   "fee_revenue": "26846.06",
+   "owned_inventory_profit": "3112.75",
+   "total_earnings": "29958.81"
+  },
+  "silver_rejected": {
+   "customer": 0,
+   "event": 0,
+   "event_participant": 0,
+   "event_tag": 0,
+   "fee_schedule": 0,
+   "ga_event": 0,
+   "order_plan": 0,
+   "participant": 0,
+   "payment": 0,
+   "price_change": 0,
+   "ticket_inventory": 0,
+   "ticket_transaction": 102,
+   "venue": 0
+  },
+  "silver_rows_out": {
+   "customer": 325,
+   "event": 48,
+   "event_participant": 87,
+   "event_tag": 122,
+   "fee_schedule": 9,
+   "ga_event": 13464,
+   "order_plan": 1482,
+   "participant": 32,
+   "payment": 1992,
+   "price_change": 818,
+   "ticket_inventory": 4140,
+   "ticket_transaction": 2319,
+   "venue": 27
+  }
+ }
+}

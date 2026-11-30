@@ -5,7 +5,9 @@ Tier B (@pytest.mark.spark): needs pyspark. Locally we build a session;
   inside Databricks we reuse the one that already exists.
 """
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,13 @@ PIPELINE_ROOT = Path(__file__).resolve().parents[1]   # the pipeline/ folder
 # `lakehouse` lives in pipeline/, and `lib` lives in pipeline/src (the zip flattens it; a checkout does not).
 for p in (PIPELINE_ROOT / "src", PIPELINE_ROOT):
     sys.path.insert(0, str(p))
+if (PIPELINE_ROOT / "tools").is_dir():        # repo checkout only: lets tests import tools such as verify_run (in the Volume they are in the zip)
+    sys.path.append(str(PIPELINE_ROOT / "tools"))
+
+
+# The Streamlit app is not part of the synced runtime (no app/ in the Volume), so its tests exist only in the repo.
+# Without this, ONE import error in a collected file aborts the whole run, even when -k selects a single test.
+collect_ignore = [] if (PIPELINE_ROOT / "app").is_dir() else ["test_app_data.py", "test_app_visual.py"]
 
 
 @pytest.fixture(scope="session")
@@ -38,12 +47,13 @@ def spark():
         yield SparkSession.builder.getOrCreate()      # reuse the cluster's session; never call .master() here
         return
 
+    warehouse = tempfile.mkdtemp(prefix="lakehouse-warehouse-")
     builder = (
         SparkSession.builder.master("local[2]")
         .appName("lakehouse-tests")
         .config("spark.sql.shuffle.partitions", "2")
         .config("spark.ui.enabled", "false")
-        .config("spark.sql.warehouse.dir", str(PIPELINE_ROOT / ".spark-warehouse"))
+        .config("spark.sql.warehouse.dir", warehouse)       # fresh per session: stale table folders break plain Spark (LOCATION_ALREADY_EXISTS)
         # Governance DDL is `CREATE TABLE x (cols)` with no format: without this, plain Spark demands Hive support.
         .config("spark.sql.legacy.createHiveTableByDefault", "false")
     )
@@ -57,3 +67,4 @@ def spark():
     session = builder.getOrCreate()
     yield session
     session.stop()
+    shutil.rmtree(warehouse, ignore_errors=True)

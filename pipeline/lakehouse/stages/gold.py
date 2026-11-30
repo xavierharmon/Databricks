@@ -91,7 +91,20 @@ def publish(ctx):
     audited = {r.table_name for r in rr.where((rr.run_id == ctx.run_id) & (rr.layer == "gold")).select("table_name").distinct().collect()}
     if not audited:
         raise StageFailure("nothing to publish: no gold audit was recorded for this run")
-    for gc in ctx.contracts.layer("gold", ctx.product):
+    # "An audit was recorded" is not "the audit passed": build() logs its results BEFORE it raises. So publish() must look at the
+    # verdict itself, and look at ALL of this product's gold tables before copying ANY (all-or-nothing). Scoped to this product so a
+    # failed audit in another product that shares the run cannot block this one.
+    golds = ctx.contracts.layer("gold", ctx.product)
+    entities = [cprops(main_object(gc))["entity"] for gc in golds]
+    failed_rules = (rr.where((rr.run_id == ctx.run_id) & (rr.layer == "gold") & (rr.action == "fail") & (rr.violations > 0)
+                             & rr.table_name.isin(entities)).select("table_name", "rule_id", "violations").collect())
+    cr = spark.table("governance.contract_results")
+    broken_contracts = (cr.where((cr.run_id == ctx.run_id) & cr.contract_id.isin([gc["id"] for gc in golds])
+                                 & (cr.severity == "error") & (~cr.passed)).select("contract_id", "check_name").collect())
+    if failed_rules or broken_contracts:
+        why = [f"{r.table_name}:{r.rule_id} ({r.violations})" for r in failed_rules[:5]] + [f"{r.contract_id}:{r.check_name}" for r in broken_contracts[:5]]
+        raise StageFailure("refusing to publish: this run's gold audit did not pass: " + "; ".join(why))
+    for gc in golds:
         entity = cprops(main_object(gc))["entity"]
         if entity not in audited:
             continue

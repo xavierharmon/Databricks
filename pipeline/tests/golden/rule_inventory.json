@@ -1,0 +1,30 @@
+{
+ "_about": "The audits themselves, pinned. Deleting or weakening a rule changes these counts, so it cannot happen silently. Regenerate with LAKEHOUSE_UPDATE_GOLDEN=1 pytest tests/test_rule_inventory.py and review the diff.",
+ "contracts": {
+  "fbl|gold": 3,
+  "fbl|semantic": 2,
+  "fbl|silver": 3,
+  "fbl|source": 3,
+  "lahman|semantic": 3,
+  "tix|gold": 11,
+  "tix|silver": 13,
+  "tix|source": 13
+ },
+ "rules": {
+  "gold|custom|fail": 1,
+  "gold|no_nulls|fail": 14,
+  "gold|referential|fail": 3,
+  "gold|sql_audit|fail": 3,
+  "gold|unique|fail": 14,
+  "silver|allowed_values|quarantine": 18,
+  "silver|custom|quarantine": 18,
+  "silver|exact_duplicate|dedupe": 16,
+  "silver|join_check|quarantine": 1,
+  "silver|not_null|quarantine": 16,
+  "silver|range|quarantine": 10,
+  "silver|range|warn": 1,
+  "silver|referential|quarantine": 17,
+  "silver|standardized|standardize": 3,
+  "silver|unique_strict|quarantine": 15
+ }
+}

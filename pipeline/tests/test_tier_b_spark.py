@@ -14,11 +14,4 @@ def test_decimal_money_is_exact(spark):
     assert str(v) == "0.30"
 
 
-@pytest.mark.skip(reason="TODO: needs runner/gold.py signatures. Failed audit => gold-publish copies nothing.")
-def test_failed_audit_blocks_publish(spark):
-    ...
-
-
-@pytest.mark.skip(reason="TODO: needs the runner entry point. FBL: 46 rejected, gold 8/31/53.")
-def test_fbl_golden_numbers(spark):
-    ...
+# The WAP and golden-number tests live in tests/test_fbl_pipeline.py (they run the real pipeline, local Spark only).

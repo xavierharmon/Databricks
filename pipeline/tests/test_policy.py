@@ -147,8 +147,11 @@ def test_audit_row_matches_its_table_definition_and_tells_the_whole_story(rules)
 
 
 def test_overridable_actions_are_a_subset_of_the_engines_actions(pipeline_root):
-    """dq_engine imports pyspark, so read its source instead of importing it."""
-    src = (pipeline_root / "src" / "lib" / "dq_engine.py").read_text()
+    """dq_engine imports pyspark, so read its source instead of importing it. (In the synced Volume the source is inside the zip.)"""
+    path = pipeline_root / "src" / "lib" / "dq_engine.py"
+    if not path.exists():
+        pytest.skip("source tree not present (running from the synced Volume)")
+    src = path.read_text()
     engine = set(re.findall(r'"(\w+)"', re.search(r"^ACTIONS = \{(.*?)\}", src, re.M).group(1)))
     assert set(P.OVERRIDABLE) <= engine
 

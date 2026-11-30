@@ -10,6 +10,8 @@ from pyspark.sql import functions as F
 
 from lib.contract_checks import CONTRACT_RESULTS_DDL, REGISTRY_DDL, ContractFailure, write_results
 from lib import policy as P
+from lib import test_log as TL
+from lakehouse.errors import StageFailure
 from lib.contracts import (checksum, compile_all_rules, cprops, layer_of, lint, load_metric_view_definition, main_object, parse_yaml)
 from lib.dq_engine import QUARANTINE_DDL, RESULTS_DDL, RULES_DDL, STATS_DDL
 
@@ -26,7 +28,8 @@ def ensure_objects(ctx):
                        ("dq_quarantine", QUARANTINE_DDL), ("data_contracts", REGISTRY_DDL),
                        ("data_contracts_history", REGISTRY_DDL), ("contract_results", CONTRACT_RESULTS_DDL),
                        ("pipeline_step_log", STEP_LOG_DDL),
-                       ("dq_action_overrides", P.OVERRIDES_DDL), ("dq_policy_history", P.HISTORY_DDL)]:
+                       ("dq_action_overrides", P.OVERRIDES_DDL), ("dq_policy_history", P.HISTORY_DDL), ("test_runs", TL.TEST_RUNS_DDL),
+                       ("run_verification", TL.RUN_VERIFICATION_DDL)]:
         s.sql(f"CREATE TABLE IF NOT EXISTS governance.{table} ({ddl})")
     s.sql("""CREATE OR REPLACE VIEW governance.v_dq_summary AS
         SELECT * FROM governance.dq_table_stats
@@ -42,7 +45,62 @@ def ensure_objects(ctx):
     s.sql("""CREATE OR REPLACE VIEW governance.v_dq_overrides_latest AS
         SELECT * FROM governance.dq_action_overrides
         WHERE run_id = (SELECT run_id FROM governance.dq_action_overrides ORDER BY applied_at DESC LIMIT 1)""")
+    # ONE place to see every kind of check, told apart by check_family (the runbook's chapter on check families explains each).
+    s.sql("""CREATE OR REPLACE VIEW governance.v_check_results AS
+        SELECT run_id, checked_at,
+               CASE layer WHEN 'bronze' THEN 'source_structure' WHEN 'silver' THEN 'row_quality' WHEN 'gold' THEN 'wap_audit'
+                          ELSE 'unclassified' END AS check_family,
+               layer, table_name AS subject, rule_id AS check_id, rule_type AS check_type, action AS enforcement,
+               CAST(violations AS BIGINT) AS failed, CAST(rows_checked AS BIGINT) AS total, (violations = 0) AS passed,
+               description, 'dq_rule_results' AS source_table
+        FROM governance.dq_rule_results
+        UNION ALL
+        SELECT run_id, checked_at,
+               CASE WHEN check_type = 'lint' THEN 'contract_lint'
+                    WHEN check_type = 'publish' THEN 'contract_registry'
+                    WHEN check_type = 'schema' AND layer = 'gold' THEN 'wap_audit'
+                    WHEN check_type = 'schema' THEN 'schema_conformance'
+                    WHEN check_type = 'interface' THEN 'semantic_interface'
+                    WHEN check_type = 'test' THEN 'semantic_behaviour'
+                    WHEN check_type = 'sla' THEN 'semantic_service'
+                    ELSE 'unclassified' END,
+               layer, contract_id, check_name, check_type, severity,
+               CAST(CASE WHEN passed THEN 0 ELSE 1 END AS BIGINT), CAST(NULL AS BIGINT), passed, detail, 'contract_results'
+        FROM governance.contract_results
+        UNION ALL
+        SELECT test_run_id, finished_at, 'code_tests', 'code', suite, 'pytest', 'gate', 'gate',
+               CAST(failed + errors AS BIGINT), CAST(passed + failed + errors AS BIGINT), (outcome = 'passed'),
+               concat(passed, ' passed, ', failed, ' failed, ', errors, ' errors, ', skipped, ' skipped; code ', coalesce(code_version, '')),
+               'test_runs'
+        FROM governance.test_runs
+        UNION ALL
+        SELECT run_id, verified_at, 'post_run_verification', 'published', 'published tables', check_id, 'verify', 'post-run',
+               CAST(CASE WHEN passed THEN 0 ELSE 1 END AS BIGINT), CAST(NULL AS BIGINT), passed,
+               concat('expected ', expected, '; actual ', actual, '; ', coalesce(detail, '')), 'run_verification'
+        FROM governance.run_verification""")
+    s.sql("""CREATE OR REPLACE VIEW governance.v_check_summary AS
+        SELECT run_id, check_family, count(*) AS checks, sum(CASE WHEN passed THEN 0 ELSE 1 END) AS checks_with_findings,
+               sum(coalesce(failed, 0)) AS findings
+        FROM governance.v_check_results GROUP BY run_id, check_family""")
     ctx.log(f"  governance objects ready in catalog {ctx.catalog}")
+
+
+def assert_tested(ctx):
+    """Opt-in guard (--require-tested): refuse to run code that has no PASSING test run on record for this exact code version.
+
+    It closes the gap that the release Job's gate cannot: someone running the pipeline task directly. It is a speed bump, not security:
+    whoever can write governance.test_runs or drop the flag can get around it. Real enforcement is permissions (only the tests task's
+    principal may write test_runs), which is why every override and test run is also recorded.
+    """
+    version = TL.code_version(ctx.pipeline_root)
+    if not version:
+        raise StageFailure("--require-tested: no VERSION.json, so this code cannot be tied to a test run. Sync it with tools/sync_to_volume.py")
+    t = ctx.spark.table("governance.test_runs")
+    n = t.where((t.code_version == version) & (t.outcome == "passed")).count()
+    if n == 0:
+        raise StageFailure(f"--require-tested: no passing test run is recorded for code version {version}. "
+                           "Run the tests task (with --catalog) against this version first")
+    ctx.log(f"  tested: {n} passing test run(s) on record for code version {version}")
 
 
 def apply_policy(ctx, rules, now):
