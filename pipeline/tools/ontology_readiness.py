@@ -167,6 +167,12 @@ def check_catalog(root, contracts, products):
                  "all product outputs resolve to a contract" if not unresolved else f"no contract for: {_names(unresolved)}",
                  "Fix the contractId in catalog/products/*.yml." if unresolved else ""))
     draft = [p.get("title") or p.get("id") for p in cat["pages"] if p.get("state", "draft") != "published"]
+    covered = {o["contractId"] for p in cat["products"] for a in p["artifacts"] for v in a["versions"] for o in v.get("out", [])}
+    orphans = [main_object(c)["physicalName"] for p in products for layer in ("gold", "semantic") for c in contracts.layer(layer, p) if c["id"] not in covered]
+    out.append(F("Domains and Pages", "every gold table and metric view belongs to a data product", GAP if orphans else OK,
+                 "every gold table and metric view is an output of a product" if not orphans else
+                 f"{len(orphans)} are in no product, so they get no domain and no data_product tag: {_names(orphans)}",
+                 "Add each to a product's `out` list in catalog/products/*.yml (or decide it is deliberately outside every product)." if orphans else ""))
     out.append(F("Domains and Pages", "pages", INFO, f"{len(cat['pages']) - len(draft)} published, {len(draft)} draft. Only published Pages reach all Genie One chats; creating them in Databricks is a Beta API not yet run here"))
     out.append(F("Domains and Pages", "Domains / Pages in YOUR workspace", UNKNOWN,
                  "whether Free Edition offers Domains, Pages and Ontology is unconfirmed", "Open Discover and Genie One in the workspace and look (see the test steps)."))
@@ -200,18 +206,20 @@ def check_comment_owner(root, contracts, products):
 
 # ------------------------------------------------------------------------------------------------ live checks (NOT run against a real workspace)
 def _expected(contracts, products, catalog):
-    """[(schema, table, kind, {column: has_real_description})] for every gold table and semantic view of the products."""
+    """[(schema, table, kind, {column: has_real_description}, contract id)] for every gold table and semantic view of the products."""
     out = []
     for p in products:
         for layer, kind in (("gold", "table"), ("semantic", "view")):
             for c in contracts.layer(layer, p):
                 obj = main_object(c)
                 schema, table = obj["physicalName"].split(".", 1)
-                out.append((schema, table, kind, {pr["name"]: not is_placeholder(pr["name"], pr.get("description")) for pr in obj.get("properties", [])}))
+                out.append((schema, table, kind, {pr["name"]: not is_placeholder(pr["name"], pr.get("description")) for pr in obj.get("properties", [])}, c["id"]))
     return out
 
 
-def check_live(spark, catalog, contracts, products):
+def check_live(spark, catalog, contracts, products, product_outputs=None):
+    """product_outputs: contract ids that are outputs of a data product (from catalog/products). Only those are expected to carry the tags;
+    a table in no product is reported by the static check "belongs to a data product", not here. None = expect tags on everything."""
     area = "Unity Catalog (live)"
     exp = _expected(contracts, products, catalog)
     out = []
@@ -221,8 +229,8 @@ def check_live(spark, catalog, contracts, products):
 
     try:
         tables = {(r.table_schema, r.table_name): (r.comment or "") for r in q(f"SELECT table_schema, table_name, comment FROM {catalog}.information_schema.tables")}
-        missing = [f"{s}.{t}" for s, t, _, _ in exp if (s, t) not in tables]
-        nocomment = [f"{s}.{t}" for s, t, _, _ in exp if (s, t) in tables and not tables[(s, t)].strip()]
+        missing = [f"{s}.{t}" for s, t, _, _, _ in exp if (s, t) not in tables]
+        nocomment = [f"{s}.{t}" for s, t, _, _, _ in exp if (s, t) in tables and not tables[(s, t)].strip()]
         out.append(F(area, "expected tables and views exist", GAP if missing else OK,
                      f"{len(exp) - len(missing)} of {len(exp)} exist" + (f"; missing: {_names(missing)}" if missing else ""), "Run the pipeline (publish and semantic stages)." if missing else ""))
         out.append(F(area, "table and view comments present", GAP if nocomment else OK,
@@ -234,7 +242,7 @@ def check_live(spark, catalog, contracts, products):
         cols = {}
         for r in q(f"SELECT table_schema, table_name, column_name, comment FROM {catalog}.information_schema.columns WHERE table_schema IN ('gold', 'semantic')"):
             cols[(r.table_schema, r.table_name, r.column_name)] = bool((r.comment or "").strip())
-        want = [(s, t, c) for s, t, _, d in exp for c, real in d.items() if real]
+        want = [(s, t, c) for s, t, _, d, _ in exp for c, real in d.items() if real]
         lacking = [f"{s}.{t}.{c}" for s, t, c in want if not cols.get((s, t, c), False)]
         out.append(F(area, "column comments present", GAP if lacking else OK,
                      f"{len(want) - len(lacking)} of {len(want)} described columns have a comment in Unity Catalog" + (f"; missing: {_names(lacking)}" if lacking else ""),
@@ -245,11 +253,15 @@ def check_live(spark, catalog, contracts, products):
         tags = {}
         for r in q(f"SELECT schema_name, table_name, tag_name FROM {catalog}.information_schema.table_tags"):
             tags.setdefault((r.schema_name, r.table_name), set()).add(r.tag_name)
-        untagged = [f"{s}.{t}" for s, t, _, _ in exp if "data_product" not in tags.get((s, t), set())]
+        tagged_exp = [(s, t) for s, t, _, _, cid in exp if product_outputs is None or cid in product_outputs]
+        untagged = [f"{s}.{t}" for s, t in tagged_exp if "data_product" not in tags.get((s, t), set())]
+        views = {t for s, t, k, _, _ in exp if k == "view"}
+        lost_views = [u for u in untagged if u.split(".")[1] in views]
         out.append(F(area, "data_product tag present", GAP if untagged else OK,
-                     f"{len(exp) - len(untagged)} of {len(exp)} carry the data_product tag" + (f"; missing: {_names(untagged)}" if untagged else ""),
-                     "Run the tag task. Missing after it ran: tag syntax or permission problem, or publish drops tags." if untagged else ""))
-        cert = [f"{s}.{t}" for s, t, _, _ in exp if CERT_TAG in tags.get((s, t), set())]
+                     f"{len(tagged_exp) - len(untagged)} of {len(tagged_exp)} product outputs carry the data_product tag" + (f"; missing: {_names(untagged)}" if untagged else ""),
+                     ("Run the tag task. Metric views are re-created (CREATE OR REPLACE) on every pipeline run, which drops their tags, so `tag` must run after every pipeline run."
+                      if lost_views else "Run the tag task. Missing after it ran: a tag syntax or permission problem.") if untagged else ""))
+        cert = [f"{s}.{t}" for s, t, _, _, _ in exp if CERT_TAG in tags.get((s, t), set())]
         out.append(F(area, "certified", INFO, f"{len(cert)} of {len(exp)} carry {CERT_TAG}. The tag name as stored is unverified"))
     except Exception as e:  # noqa: BLE001
         out.append(F(area, "tags", UNKNOWN, f"could not read information_schema.table_tags: {' '.join(str(e).split())[:120]}"))
@@ -274,8 +286,15 @@ def run_checks(root, products, spark=None, catalog=None, live=False):
              ("Metric views", lambda: check_metric_views(contracts, products, definitions)),
              ("Domains and Pages", lambda: check_catalog(root, contracts, products)),
              ("Single comment owner", lambda: check_comment_owner(root, contracts, products))]
+    outputs = None
+    try:
+        ct = _catalog_tool()
+        cat = ct.load_catalog(os.path.join(root, "catalog"))
+        outputs = {o["contractId"] for p in cat["products"] for a in p["artifacts"] for v in a["versions"] for o in v.get("out", [])}
+    except Exception:  # noqa: BLE001: without the catalog every table is expected to carry the tags
+        outputs = None
     if live:
-        steps.append(("Unity Catalog (live)", (lambda: check_live(spark, catalog, contracts, products)) if spark is not None and catalog
+        steps.append(("Unity Catalog (live)", (lambda: check_live(spark, catalog, contracts, products, outputs)) if spark is not None and catalog
                       else (lambda: [F("Unity Catalog (live)", "live checks", UNKNOWN, "--live needs --catalog and a Spark session", "Run inside Databricks with --catalog.")])))
     for name, fn in steps:
         try:

@@ -19,6 +19,29 @@ At the start of each working session attach your latest zip: the update is built
 
 ---
 
+## Update 12: 2026-12-07. Readiness no longer blames the tag task for tables that are in no data product
+This zip contains Updates 2 to 11 as well. Apply it instead of Update 11.
+
+### Why
+The first live readiness run reported `data_product tag present: 13 of 19`, with the advice "run the tag task". The tag task had worked (26 applied, 0 skipped). The 6 missing tables (`tix_customer_person`, `tix_dim_customer`, `tix_dim_event`, `tix_fact_session_identity`, `tix_feature_plan_risk`, `tix_feature_purchase_propensity`) are in none of the three products in `catalog/products/`, so no code ever tags them and none of them reaches a domain. The check expected tags on everything and pointed at the wrong fix.
+
+### What changed
+| Area | Change |
+|---|---|
+| `tools/ontology_readiness.py` | The live tag check expects the tag only on product outputs. A new static check, "every gold table and metric view belongs to a data product", names the tables that are in no product (a GAP: it is a catalog decision, not a run problem). When metric views are the untagged ones, the hint now says they are re-created on every run and `tag` must follow every pipeline run |
+| `tests/test_ontology_readiness.py` | 3 new tests (16 in all); the shipped-repo test now allows exactly the one GAP above |
+| `docs/WORKSPACE_TEST_PLAN.md` | Test D now includes a `gold_publish_log` query that proves the re-run really re-published gold; Phase 2 says to type the run id into the parameter box |
+
+Not changed: the catalog. Which product should own the six tables is a decision (see the reply that came with this zip). Until then the readiness report shows that one GAP, by design.
+
+### What to expect after applying
+- `py -m pytest -m "not spark"`: **107 passed, 1 skipped**.
+- Readiness: `ok=10 gap=1`; the one GAP is the six tables. After they are assigned to products: gap=0.
+
+### Verified, and where
+- Sandbox: Tier A; with the old expectation put back, the new live test fails.
+- From your workspace (first live run, recorded in `claude/workspace-test-results.md` in the project): tags 26 applied; 13 of 19 tagged; after a re-run 8 of 19 (the 5 metric views lost theirs).
+
 ## Update 11: 2026-12-07. Fix the tag SQL that Databricks rejected in the first real Job run
 This zip contains Updates 2 to 10 as well. Apply it instead of Update 10.
 

@@ -34,7 +34,7 @@ Copy the **run id** of this run (the number in the run's URL). You need it in Ph
 
 ## Phase 2. Run the one-off test Job (tests B, C, D, E1)
 
-Run `tix-platform-workspace-test` with `verify_run_id` = the run id from Phase 1. Then read each task:
+Run `tix-platform-workspace-test` with `verify_run_id` = the run id from Phase 1 (type it into the run's parameter box: left blank the certify task only shows `CLOSED: --certify needs --run-id`, which is correct but not the test). Then read each task:
 
 | Test | Task | What to read | Pass | Fail or other |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ Run `tix-platform-workspace-test` with `verify_run_id` = the run id from Phase 1
 | C1 | `readiness_static` | last lines `READINESS ok=.. gap=.. unknown=..` | gap=0 (the Job file check says UNKNOWN here because it is not on the Volume; that is expected) | send any GAP line |
 | C2 | `readiness_live_before` | lines under "Unity Catalog (live)" | OK on: tables exist, table and view comments present, column comments present, data_product tag present | GAP or UNKNOWN: send the whole line. UNKNOWN on a query means my information_schema query is wrong, which is useful to know |
 | C3 | `pipeline_rerun` | succeeds | | |
-| D | `readiness_live_after_publish` | the same lines as C2, now right after a real publish and BEFORE any governance task | all still OK: **publish keeps comments and tags** | a GAP that was OK in C2: **publish drops them**. Record which (table comments, column comments, tags); the Job order already restores them |
+| D | `readiness_live_after_publish` | the same lines as C2, now right after a re-run and BEFORE any governance or tag task. Then ALSO run `SELECT run_id, table_name, published_at FROM pipeline_mlb_dev.governance.gold_publish_log ORDER BY published_at DESC LIMIT 20` and check the test Job's run id appears for the gold tables | the run id is there (gold really was re-published) AND column comments still show OK: the real publish keeps column comments although the probe (B3) says an overwrite drops them | the run id is NOT there: the re-run skipped gold, so D proves nothing about comments. Known from the first run: the 5 metric views lose their tags on every run (CREATE OR REPLACE VIEW), gold tables keep theirs |
 | E1 | `certify_dry_run` | `certification gate: open` or `CLOSED: <reason>`, then SET TAG statements printed | `open` | `CLOSED: no verification rows` means `verify` did not write rows for that run id; check Phase 1 A6 and the id |
 
 ## Phase 3. Certification, only if B4 passed and E1 said open

@@ -45,9 +45,11 @@ def edit(path, old, new, count=1):
     path.write_bytes(b.replace(old, new, count).encode("utf-8"))
 
 
-def test_the_shipped_repo_reports_no_gap_and_the_live_part_is_marked_not_run(repo):
+def test_the_shipped_repo_has_no_gap_except_tables_not_yet_in_a_product_and_the_live_part_is_marked_not_run(repo):
     f = run(repo)
-    assert [x for x in f if x["status"] == R.GAP] == []
+    gaps = [x["check"] for x in f if x["status"] == R.GAP]
+    # Six tix gold tables are in no data product yet (found by the first live run). When they are assigned, this list becomes empty.
+    assert gaps in ([], ["every gold table and metric view belongs to a data product"]), gaps
     assert status(f, "live checks")[0] == R.INFO
     assert sum(1 for x in f if x["status"] == R.OK) >= 8
 
@@ -100,6 +102,17 @@ def test_no_job_file_is_unknown_not_a_failure(repo):
     assert status(run(repo), "governance after tag")[0] == R.UNKNOWN
 
 
+def test_a_table_that_is_in_no_product_is_a_gap_and_is_named(repo):
+    import yaml
+    p = next((repo / "catalog" / "products").glob("*tix*sales*.y*ml"), None) or sorted((repo / "catalog" / "products").glob("*.y*ml"))[-1]
+    doc = yaml.safe_load(p.read_text())
+    out = doc["artifacts"][0]["versions"][0]["out"]
+    gone = out.pop()["contractId"]
+    p.write_text(yaml.safe_dump(doc, sort_keys=False))
+    st, f = status(run(repo), "belongs to a data product")
+    assert st == R.GAP and gone.split(".")[-1] in f["detail"]
+
+
 def test_a_task_with_certify_is_reported(repo):
     p = repo / "resources" / "tix_platform.job.yml"
     edit(p, "              - --apply\r\n          environment_key: Default\r\n        - task_key: train_model",
@@ -139,12 +152,13 @@ class FakeSpark:
         return NS(collect=lambda: rows)
 
 
-def _live_world(repo, comments=True, tag=True):
+def _live_world(repo, comments=True, tag=True, only=None):
+    """only: a set of contract ids that carry the tag (default: all of them)."""
     from lakehouse.contract_store import load_contracts
     exp = R._expected(load_contracts(str(repo / "contracts")), ("fbl", "tix"), "cat")
-    tables = [NS(table_schema=s, table_name=t, comment="c" if comments else "") for s, t, _, _ in exp]
-    cols = [NS(table_schema=s, table_name=t, column_name=c, comment="c" if comments else None) for s, t, _, d in exp for c in d]
-    tags = [NS(schema_name=s, table_name=t, tag_name="data_product") for s, t, _, _ in exp] if tag else []
+    tables = [NS(table_schema=s, table_name=t, comment="c" if comments else "") for s, t, _, _, _ in exp]
+    cols = [NS(table_schema=s, table_name=t, column_name=c, comment="c" if comments else None) for s, t, _, d, _ in exp for c in d]
+    tags = [NS(schema_name=s, table_name=t, tag_name="data_product") for s, t, _, _, cid in exp if only is None or cid in only] if tag else []
     return tables, cols, tags
 
 
@@ -165,3 +179,25 @@ def test_live_query_that_fails_is_unknown_never_ok(repo):
     assert status(f, "column comments")[0] == R.UNKNOWN
     f = run(repo, spark=None, catalog="cat", live=True)
     assert status(f, "live checks")[0] == R.UNKNOWN
+
+
+def test_live_a_table_outside_every_product_is_not_reported_as_missing_a_tag(repo):
+    """Found by the first live run: 6 tables are in no product, so they never get the tag. The tag check must not blame the tag task for them."""
+    from lakehouse.contract_store import load_contracts
+    exp = R._expected(load_contracts(str(repo / "contracts")), ("fbl", "tix"), "cat")
+    outputs = {cid for *_, cid in exp if not cid.endswith(("dim_event", "dim_customer"))}
+    contracts = load_contracts(str(repo / "contracts"))
+    rows = R.check_live(FakeSpark(*_live_world(repo, only=outputs)), "cat", contracts, ("fbl", "tix"), product_outputs=outputs)
+    assert [x for x in rows if x["check"] == "data_product tag present"][0]["status"] == R.OK
+    rows = R.check_live(FakeSpark(*_live_world(repo, only=outputs - {next(iter(outputs))})), "cat", contracts, ("fbl", "tix"), product_outputs=outputs)
+    assert [x for x in rows if x["check"] == "data_product tag present"][0]["status"] == R.GAP
+
+
+def test_live_untagged_metric_views_get_the_recreated_every_run_hint(repo):
+    from lakehouse.contract_store import load_contracts
+    contracts = load_contracts(str(repo / "contracts"))
+    t, c, tg = _live_world(repo)
+    tg = [r for r in tg if not r.table_name.startswith("mv_")]
+    rows = R.check_live(FakeSpark(t, c, tg), "cat", contracts, ("fbl", "tix"))
+    row = [x for x in rows if x["check"] == "data_product tag present"][0]
+    assert row["status"] == R.GAP and "after every pipeline run" in row["fix"]
