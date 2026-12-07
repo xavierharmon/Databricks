@@ -128,6 +128,25 @@ $$""")
         return (col_kept and tbl_kept), (f"column comment kept: {col_kept}; table comment kept: {tbl_kept}"
                                           + ("" if (col_kept and tbl_kept) else "  -> comments are LOST by publish: run the governance task after every publish (it is idempotent)"))
 
+    @probe("alter_set_tags_key_value")
+    def _():
+        spark.sql(f"ALTER TABLE {q}.t SET TAGS ('data_product' = 'probe', 'product_artifact' = 'probe')")
+        return True, "ALTER TABLE ... SET TAGS with key = value pairs was accepted (this is how the tag task writes data_product and product_artifact)"
+
+    @probe("set_tag_key_only")
+    def _():
+        spark.sql(f"SET TAG ON TABLE {q}.t `probe_domain`")
+        return True, "SET TAG ON TABLE with a key and no value was accepted (this is how the tag task writes the domain tag)"
+
+    @probe("tag_mixed_key_only_form_info")
+    def _():
+        # The form the tag task used before Update 11: a key-only entry mixed into SET TAGS. It failed with PARSE_SYNTAX_ERROR in the first Job run.
+        try:
+            spark.sql(f"ALTER TABLE {q}.t SET TAGS ('probe_domain_b', 'data_product' = 'probe')")
+            return True, "INFO: the mixed key-only form was ACCEPTED here (the Job run rejected it)"
+        except Exception as e:  # noqa: BLE001
+            return True, "INFO: the mixed key-only form is rejected, as in the Job run: " + " ".join(str(e).split())[:120]
+
     @probe("certification_tag_syntax")
     def _():
         spark.sql(f"SET TAG ON TABLE {q}.t `system.certification_status` = `certified`")

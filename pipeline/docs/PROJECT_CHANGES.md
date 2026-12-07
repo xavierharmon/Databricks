@@ -19,6 +19,31 @@ At the start of each working session attach your latest zip: the update is built
 
 ---
 
+## Update 11: 2026-12-07. Fix the tag SQL that Databricks rejected in the first real Job run
+This zip contains Updates 2 to 10 as well. Apply it instead of Update 10.
+
+### Why
+Test A4 of the workspace plan (the first real run of the `tag` task): `Applied 0 statements, 13 skipped`, every one with `PARSE_SYNTAX_ERROR at or near '='` on `ALTER ... SET TAGS ('<domain>', 'data_product' = '...', ...)`. The statement mixed a key-only entry (the domain tag) with key = value pairs, which Databricks does not accept in `SET TAGS`. So NO tag was ever applied, which would also have left every domain empty (test F5) and the `data_product` readiness check red. This is a bug that predates Update 9; sandbox tests only compared the SQL text, never the grammar.
+
+### What changed
+| Area | Change |
+|---|---|
+| `tools/catalog_tool.py` `tags_sql` | Two statements per table or view: `ALTER ... SET TAGS ('data_product' = '..', 'product_artifact' = '..')` (key = value only) and ``SET TAG ON TABLE|VIEW <name> `<domain tag key>` `` (key-only, the documented form that makes a value optional). Same statement form that `governance --certify` already uses |
+| `tools/probe_workspace.py` | Three new probe lines, so the next run proves the forms BEFORE the tag task: `alter_set_tags_key_value`, `set_tag_key_only`, and `tag_mixed_key_only_form_info` (reproduces the rejected form; informational) |
+| Tests | `tests/test_governance_sql.py`: a new test that no `SET TAGS` entry is key-only, plus extra assertions for the `SET TAG ON` lines |
+| `docs/WORKSPACE_TEST_PLAN.md` | New test B6 |
+
+Not changed: the Job files, `governance`, the pipeline, contracts, the bulk-import files.
+
+### What to expect after applying
+- `py -m pytest -m "not spark"`: **104 passed, 1 skipped**.
+- Re-run the `tag` task: expect `applied 26 statements, 0 skipped` (13 tables/views x 2). Skips that remain name a real reason (a governed tag key that does not exist or lacks ASSIGN).
+- The probe now prints three more lines.
+
+### Verified, and where
+- Sandbox: Tier A; with the old mixed form put back, the new test fails.
+- NOT verified: that the two new forms are accepted. The Databricks documentation shows the key = value form for `SET TAGS` and shows `SET TAG ON ... tag_key [= tag_value]` with an optional value; the probe lines test both in your workspace.
+
 ## Update 10: 2026-12-04. Bulk-import files for domains and glossary terms, and one plan to test everything in Databricks
 This zip contains Updates 2 to 9 as well. Apply it instead of Update 9.
 

@@ -42,6 +42,7 @@ Run `tix-platform-workspace-test` with `verify_run_id` = the run id from Phase 1
 | B2 | `probe` | line `measure_return_types` (INFO) | just record it | |
 | B3 | `probe` | line `comments_survive_a_publish_style_overwrite` | PASS: an overwrite keeps comments. FAIL: it drops them (the Job already re-applies them every run via `governance`) | |
 | B4 | `probe` | line `certification_tag_syntax` | PASS: the certify SQL is accepted | FAIL: no certification until fixed; send the message |
+| B6 | `probe` | lines `alter_set_tags_key_value`, `set_tag_key_only` (and the INFO line `tag_mixed_key_only_form_info`) | PASS on the first two: the `tag` task's two statement forms are accepted before the real run | FAIL: send the message; the tag SQL then needs another form |
 | B5 | `probe` | lines `row_filter_on_a_table`, `column_mask`, `metric_view_honours_the_row_filter` | record PASS/FAIL (needed for security work later, not for Ontology) | |
 | C1 | `readiness_static` | last lines `READINESS ok=.. gap=.. unknown=..` | gap=0 (the Job file check says UNKNOWN here because it is not on the Volume; that is expected) | send any GAP line |
 | C2 | `readiness_live_before` | lines under "Unity Catalog (live)" | OK on: tables exist, table and view comments present, column comments present, data_product tag present | GAP or UNKNOWN: send the whole line. UNKNOWN on a query means my information_schema query is wrong, which is useful to know |

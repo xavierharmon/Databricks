@@ -89,7 +89,21 @@ def test_tags_apply_writes_tags_only_so_governance_is_the_one_comment_writer(con
     sql = ct.tags_sql(cat, {"x.gold.t": c, "x.semantic.v": v}, "cat")
     assert "COMMENT" not in sql.upper().replace("COMMENTS", "")
     assert "ALTER TABLE cat.gold.t SET TAGS" in sql and "ALTER VIEW cat.semantic.v SET TAGS" in sql
+    assert "SET TAG ON TABLE cat.gold.t `d`;" in sql and "SET TAG ON VIEW cat.semantic.v `d`;" in sql
     assert "buyer" not in sql, "the contract purpose must not travel through the tag tool at all"
+
+
+def test_set_tags_never_mixes_a_key_only_entry_with_key_value_pairs():
+    """The first real Job run rejected ALTER ... SET TAGS ('domain', 'data_product' = 'x') with PARSE_SYNTAX_ERROR at the '='. Every entry in SET TAGS needs a value;
+    the key-only domain tag goes through SET TAG ON."""
+    ct = _load("catalog_tool_tags_shape", PIPELINE / "tools" / "catalog_tool.py")
+    sql = ct.tags_sql(ct.load_catalog(PIPELINE / "catalog"), ct.load_contracts([str(PIPELINE / "contracts")]), "cat")
+    set_tags = [l for l in sql.splitlines() if " SET TAGS (" in l]
+    key_only = [l for l in sql.splitlines() if l.startswith("SET TAG ON ")]
+    assert set_tags and len(key_only) == len(set_tags), "one key-only domain tag per tagged object"
+    for line in set_tags:
+        entries = line.split("SET TAGS (", 1)[1].rsplit(")", 1)[0].split("', '")
+        assert all(" = " in e for e in entries), f"a key-only entry inside SET TAGS: {line}"
 
 
 def test_the_shipped_catalog_produces_no_comment_statement():
