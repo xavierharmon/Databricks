@@ -53,7 +53,7 @@ schema:
   - name: team_name
     logicalType: string
     required: false
-    description: Team name.
+    description: Full name of the team.
     customProperties:
     - property: kind
       value: field
@@ -62,7 +62,7 @@ schema:
   - name: league
     logicalType: string
     required: false
-    description: League (North or South).
+    description: "League: North or South."
     customProperties:
     - property: kind
       value: field
@@ -71,7 +71,7 @@ schema:
   - name: position
     logicalType: string
     required: false
-    description: Position
+    description: "Position code: P, C, 1B, 2B, 3B, SS, LF, CF, RF or DH."
     customProperties:
     - property: kind
       value: field
@@ -80,7 +80,7 @@ schema:
   - name: batting_hand
     logicalType: string
     required: false
-    description: Bats
+    description: "Batting side: L, R or B (switch hitter)."
     customProperties:
     - property: kind
       value: field
@@ -89,7 +89,7 @@ schema:
   - name: throwing_hand
     logicalType: string
     required: false
-    description: Throws
+    description: "Throwing hand: L or R."
     customProperties:
     - property: kind
       value: field
@@ -107,7 +107,7 @@ schema:
   - name: avg_height_in
     logicalType: number
     required: false
-    description: Average Height (in)
+    description: Average player height in inches, a simple average over players.
     customProperties:
     - property: kind
       value: measure
@@ -116,7 +116,7 @@ schema:
   - name: avg_weight_lb
     logicalType: number
     required: false
-    description: Average Weight (lb)
+    description: Average player weight in pounds, a simple average over players.
     customProperties:
     - property: kind
       value: measure
@@ -125,7 +125,7 @@ schema:
   - name: switch_hitters
     logicalType: integer
     required: false
-    description: Switch Hitters
+    description: "Number of players who bat from both sides (bats = B)."
     customProperties:
     - property: kind
       value: measure
@@ -134,7 +134,7 @@ schema:
   - name: teams
     logicalType: integer
     required: false
-    description: Distinct Teams
+    description: Number of distinct teams in the group. Non-additive.
     customProperties:
     - property: kind
       value: measure

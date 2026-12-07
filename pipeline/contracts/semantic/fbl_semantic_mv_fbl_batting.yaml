@@ -75,7 +75,7 @@ schema:
   - name: batting_hand
     logicalType: string
     required: false
-    description: Bats
+    description: "Batting side: L, R or B (switch hitter)."
     customProperties:
     - property: kind
       value: field
@@ -84,7 +84,7 @@ schema:
   - name: position
     logicalType: string
     required: false
-    description: Position
+    description: "Position code: P, C, 1B, 2B, 3B, SS, LF, CF, RF or DH."
     customProperties:
     - property: kind
       value: field
@@ -93,7 +93,7 @@ schema:
   - name: team_name
     logicalType: string
     required: false
-    description: Team name.
+    description: Full name of the team.
     customProperties:
     - property: kind
       value: field
@@ -102,7 +102,7 @@ schema:
   - name: league
     logicalType: string
     required: false
-    description: League (North or South).
+    description: "League: North or South."
     customProperties:
     - property: kind
       value: field
@@ -111,7 +111,7 @@ schema:
   - name: city
     logicalType: string
     required: false
-    description: City
+    description: Home city of the team.
     customProperties:
     - property: kind
       value: field
@@ -120,7 +120,7 @@ schema:
   - name: games
     logicalType: integer
     required: false
-    description: Games
+    description: Games played, summed over the rows in the group.
     customProperties:
     - property: kind
       value: measure
@@ -129,7 +129,7 @@ schema:
   - name: at_bats
     logicalType: integer
     required: false
-    description: At Bats
+    description: At bats, summed. A walk is not an at bat.
     customProperties:
     - property: kind
       value: measure
@@ -138,7 +138,7 @@ schema:
   - name: hits
     logicalType: integer
     required: false
-    description: Hits
+    description: Hits, summed.
     customProperties:
     - property: kind
       value: measure
@@ -147,7 +147,7 @@ schema:
   - name: doubles
     logicalType: integer
     required: false
-    description: Doubles
+    description: Doubles, summed.
     customProperties:
     - property: kind
       value: measure
@@ -156,7 +156,7 @@ schema:
   - name: triples
     logicalType: integer
     required: false
-    description: Triples
+    description: Triples, summed.
     customProperties:
     - property: kind
       value: measure
@@ -165,7 +165,7 @@ schema:
   - name: home_runs
     logicalType: integer
     required: false
-    description: Home Runs
+    description: Home runs, summed.
     customProperties:
     - property: kind
       value: measure
@@ -174,7 +174,7 @@ schema:
   - name: rbi
     logicalType: integer
     required: false
-    description: RBI
+    description: Runs batted in, summed.
     customProperties:
     - property: kind
       value: measure
@@ -183,7 +183,7 @@ schema:
   - name: walks
     logicalType: integer
     required: false
-    description: Walks
+    description: Walks (bases on balls), summed.
     customProperties:
     - property: kind
       value: measure
@@ -192,7 +192,7 @@ schema:
   - name: strikeouts
     logicalType: integer
     required: false
-    description: Strikeouts
+    description: Strikeouts, summed.
     customProperties:
     - property: kind
       value: measure
@@ -201,7 +201,7 @@ schema:
   - name: stolen_bases
     logicalType: integer
     required: false
-    description: Stolen Bases
+    description: Stolen bases, summed.
     customProperties:
     - property: kind
       value: measure
@@ -219,7 +219,7 @@ schema:
   - name: on_base_pct_approx
     logicalType: number
     required: false
-    description: On-Base Percentage (approx)
+    description: "Approximate on-base percentage: (hits + walks) / (at bats + walks). Approximate because the league data has no hit-by-pitch or sacrifice-fly counts."
     customProperties:
     - property: kind
       value: measure
@@ -228,7 +228,7 @@ schema:
   - name: slugging_pct
     logicalType: number
     required: false
-    description: Slugging Percentage
+    description: "Total bases divided by at bats. Total bases = singles + 2 x doubles + 3 x triples + 4 x home runs."
     customProperties:
     - property: kind
       value: measure
@@ -237,7 +237,7 @@ schema:
   - name: ops_approx
     logicalType: number
     required: false
-    description: OPS (approx)
+    description: "Approximate OPS: approximate on-base percentage plus slugging percentage."
     customProperties:
     - property: kind
       value: measure
@@ -246,7 +246,7 @@ schema:
   - name: home_run_rate
     logicalType: number
     required: false
-    description: Home Run Rate (per at bat)
+    description: Home runs per at bat (summed home runs divided by summed at bats).
     customProperties:
     - property: kind
       value: measure

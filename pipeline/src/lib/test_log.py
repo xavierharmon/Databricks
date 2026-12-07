@@ -13,12 +13,16 @@ TEST_RUNS_DDL = ("test_run_id STRING, finished_at TIMESTAMP, suite STRING, passe
                  "min_passed INT, outcome STRING, code_version STRING")
 
 
+VERSION_KEY = "content_fingerprint"        # the key tools/sync_to_volume.py writes into VERSION.json. tests/test_version_stamp.py runs the
+                                           # real sync and reads it back through code_version(), so a rename on either side fails a test.
+
+
 def code_version(pipeline_root):
     """The sync's content fingerprint, or '' when the code did not come from a sync (a local checkout)."""
     try:
         with open(os.path.join(pipeline_root, "VERSION.json")) as fh:
-            return str(json.load(fh).get("fingerprint", ""))
-    except (OSError, ValueError):
+            return str(json.load(fh).get(VERSION_KEY, ""))
+    except (OSError, ValueError, AttributeError):
         return ""
 
 

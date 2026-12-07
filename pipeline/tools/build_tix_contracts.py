@@ -204,7 +204,7 @@ def gold_contract(name, g):
                "Safe for analysts and the semantic layer.", cps)
     props = []
     for i, (cn, t) in enumerate(g["cols"]):
-        p = dict(name=cn, logicalType=LOGICAL.get(t, t), physicalType=PHYS[t], required=True, description=g.get("desc", {}).get(cn, cn.replace("_", " ")))
+        p = dict(name=cn, logicalType=LOGICAL.get(t, t), physicalType=PHYS[t], required=True, description=g.get("desc", {}).get(cn) or GOLD_DESCRIPTIONS.get(name, {}).get(cn) or cn.replace("_", " "))
         if cn in g["pk"]:
             p.update(primaryKey=True, primaryKeyPosition=g["pk"].index(cn) + 1)
         props.append(p)
@@ -223,6 +223,7 @@ def dump(path, doc, comment):
     path.write_text(f"# {comment}\n" + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=120, default_flow_style=False))
 
 
+from tix_gold_descriptions import DESCRIPTIONS as GOLD_DESCRIPTIONS  # noqa: E402  (column descriptions for the gold tables; edit them there)
 from tix_spec_ledger import ENTITIES as _E2, GOLD as _G2  # noqa: E402  (the ledger, payments, prices, analytics and ML features)
 ENTITIES.update(_E2)
 GOLD.update(_G2)

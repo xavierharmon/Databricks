@@ -46,94 +46,96 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: journey key
+    description: 'Primary key: person_id and event_id joined by |.'
     primaryKey: true
     primaryKeyPosition: 1
   - name: person_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: person id
+    description: Person who looked at the event.
   - name: event_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: event id
+    description: Event looked at.
   - name: as_of_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: as of ts
+    description: 'Time of the person''s first visit to the event: the moment of prediction. Every feature uses only data from
+      before it.'
   - name: event_category
     logicalType: string
     physicalType: STRING
     required: true
-    description: event category
+    description: sport or concert.
   - name: sport
     logicalType: string
     physicalType: STRING
     required: true
-    description: sport
+    description: Sport of the event; 'none' for a concert.
   - name: days_to_event
     logicalType: number
     physicalType: DECIMAL(10,4)
     required: true
-    description: days to event
+    description: Days from as_of_ts to the event start.
   - name: price_at_first_visit
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: price at first visit
+    description: Catalog price when the person first looked.
   - name: price_level_ratio
     logicalType: number
     physicalType: DECIMAL(10,4)
     required: true
-    description: price level ratio
+    description: Price at first visit divided by the first price ever listed for that event and section; 1 when unknown. Below
+      1 means the price had fallen.
   - name: prior_purchases
     logicalType: integer
     physicalType: INT
     required: true
-    description: prior purchases
+    description: Orders by the person before as_of_ts.
   - name: prior_visits
     logicalType: integer
     physicalType: INT
     required: true
-    description: prior visits
+    description: Event views by the person before as_of_ts, any event.
   - name: prior_visits_same_sport
     logicalType: integer
     physicalType: INT
     required: true
-    description: prior visits same sport
+    description: Event views before as_of_ts on events of the same sport.
   - name: prior_purchases_same_sport
     logicalType: integer
     physicalType: INT
     required: true
-    description: prior purchases same sport
+    description: Orders before as_of_ts on events of the same sport.
   - name: tenure_days
     logicalType: integer
     physicalType: INT
     required: true
-    description: tenure days
+    description: Days between the person's earliest customer record and as_of_ts; never below 0.
   - name: has_favorite
     logicalType: integer
     physicalType: INT
     required: true
-    description: has favorite
+    description: 1 if any of the person's records declares a favourite sport, otherwise 0.
   - name: favorite_matches_event
     logicalType: integer
     physicalType: INT
     required: true
-    description: favorite matches event
+    description: 1 when the declared favourite matches the event (its sport, or concert), otherwise 0.
   - name: label_bought_30d
     logicalType: integer
     physicalType: INT
     required: true
-    description: label bought 30d
+    description: 'Label: 1 if the person bought this event within 30 days after as_of_ts, otherwise 0.'
   - name: label_mature
     logicalType: integer
     physicalType: INT
     required: true
-    description: label mature
+    description: 1 when 30 days of data exist after as_of_ts, so the label is known. Train only on mature rows.
   quality:
   - name: FPP-001
     type: custom

@@ -25,7 +25,7 @@ params = {"catalog": catalog, "analyst_group": analyst_group or "unused"}
 GOV = ROOT / "sql" / "governance"
 
 # COMMAND ----------
-# 1. Business glossary as code: CSV in git -> governed Delta table (also feeds Ardoq).
+# 1. Business glossary as code: CSV in git -> governed Delta table.
 import csv
 with open(ROOT / "data" / "glossary" / "glossary_terms.csv", newline="") as fh:   # plain Python: works on any compute
     rows = list(csv.DictReader(fh))

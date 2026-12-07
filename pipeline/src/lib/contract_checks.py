@@ -180,7 +180,7 @@ def semantic_checks(spark: SparkSession, run_id: str, c: dict, executor, now_sql
         hours = float(s["value"])
         for dep in cprops(obj).get("dependsOn", []) or []:
             table = dep.split(".")[-1]
-            table = table[4:] if table.startswith("fbl_") else table
+            table = next((table[len(p):] for p in ("fbl_", "tix_") if table.startswith(p)), table)     # dq_table_stats is keyed by ENTITY, not by the product-prefixed table name
             try:
                 n = spark.sql(f"SELECT COUNT(*) FROM governance.dq_table_stats WHERE layer = 'gold' AND table_name = '{table}' "
                               f"AND checked_at >= current_timestamp() - INTERVAL {int(hours)} HOURS").first()[0]

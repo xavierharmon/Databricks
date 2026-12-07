@@ -16,7 +16,7 @@ artifacts:
   - name: transfer_ledger
     description: One row per ownership transfer, with fees, cost basis and profit.
     versions:
-      - {version: 0.1.0, status: draft, out: [{contractId: tix.gold.fact_ticket_transfer, version: 1.0.0}, {contractId: tix.gold.ticket_current_owner, version: 1.0.0}]}
+      - {version: 0.1.0, status: draft, out: [{contractId: tix.gold.fact_ticket_transfer, version: 1.0.0}]}
   - name: installments
     description: One row per order with the closed-sale fields.
     versions:

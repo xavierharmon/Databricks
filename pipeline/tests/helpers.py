@@ -28,7 +28,7 @@ def reset_schemas(spark):
 
 def flat_definitions(root: Path, dest: Path) -> Path:
     """What tools/sync_to_volume.py does for the runner: every metric view SQL file flattened into one folder."""
-    srcs = [root / "sql" / "metric_views", root / "sql" / "fbl" / "metric_views"]
+    srcs = [root / "sql" / "metric_views", root / "sql" / "fbl" / "metric_views", root / "sql" / "tix" / "metric_views"]    # keep in step with deploy/sync.yml
     if not all(d.is_dir() for d in srcs):
         pytest.skip("no sql/ folder: this looks like the synced Volume, not a repo checkout")
     dest.mkdir(parents=True, exist_ok=True)
@@ -64,6 +64,35 @@ import json   # noqa: E402
 import os     # noqa: E402
 
 GOLDEN_PATH = Path(__file__).resolve().parent / "golden" / "golden.json"
+
+
+def metric_view_executor(spark, definition_sql: str):
+    """A STAND-IN for `SELECT dim, MEASURE(m) FROM <metric view>` on open-source Spark, which has no WITH METRICS.
+
+    It reads the view's YAML and runs it as plain SQL: source and joins in FROM, each field as a grouping expression, each measure as an
+    aggregate. That proves the formulas are valid SQL over real data and that the contract's reconcile and bounds tests agree with gold.
+    It does NOT prove Databricks accepts the WITH METRICS syntax or how it types MEASURE(): only the workspace probe and a real run show that.
+    A measure that references another measure (MEASURE(x) inside a measure) is not supported here."""
+    import re
+    import yaml
+    body = re.search(r"\$\$(.*)\$\$", definition_sql, re.S).group(1).replace("{{catalog}}.", "")
+    spec = yaml.safe_load(body)
+    fields = {f["name"]: f["expr"] for f in spec.get("fields", [])}
+    measures = {m["name"]: m["expr"] for m in spec.get("measures", [])}
+    frm = f"{spec['source']} AS source" + "".join(f" LEFT JOIN {j['source']} AS {j['name']} ON {j['on']}" for j in spec.get("joins", []))
+
+    def run(req):
+        dims, ms = list(req.get("dims") or []), [m for m in (req.get("measures") or []) if m]
+        sel = [f"{fields[d]} AS `{d}`" for d in dims] + [f"{measures[m]} AS `{m}`" for m in ms]
+        sql = f"SELECT {', '.join(sel)} FROM {frm}"
+        if req.get("where"):
+            sql += f" WHERE {req['where']}"
+        if dims:
+            sql += " GROUP BY " + ", ".join(fields[d] for d in dims)
+        if req.get("limit"):
+            sql += f" LIMIT {int(req['limit'])}"
+        return spark.sql(sql)
+    return run
 
 
 def load_golden():

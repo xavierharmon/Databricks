@@ -41,31 +41,31 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: person id
+    description: Person. Part of the primary key.
     primaryKey: true
     primaryKeyPosition: 1
   - name: tag
     logicalType: string
     physicalType: STRING
     required: true
-    description: tag
+    description: Event tag such as rivalry or family_friendly. Part of the primary key.
     primaryKey: true
     primaryKeyPosition: 2
   - name: views
     logicalType: integer
     physicalType: INT
     required: true
-    description: views
+    description: Event-page views by the person on events carrying this tag.
   - name: purchases
     logicalType: integer
     physicalType: INT
     required: true
-    description: purchases
+    description: Orders by the person on events carrying this tag.
   - name: affinity_score
     logicalType: integer
     physicalType: INT
     required: true
-    description: affinity score
+    description: Views plus five times purchases. Higher means a stronger lean to the tag.
   quality:
   - name: CTA-001
     type: custom

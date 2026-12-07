@@ -44,64 +44,65 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: order id
+    description: Order id. Primary key. Installment-plan orders only.
     primaryKey: true
     primaryKeyPosition: 1
   - name: person_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: person id
+    description: Person who placed the order.
   - name: as_of_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: as of ts
+    description: 'When the order was placed, UTC: the moment of prediction. Every feature is known then.'
   - name: num_payments
     logicalType: integer
     physicalType: INT
     required: true
-    description: num payments
+    description: Number of installments in the plan.
   - name: total_amount
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: total amount
+    description: Order total.
   - name: event_category
     logicalType: string
     physicalType: STRING
     required: true
-    description: event category
+    description: sport or concert.
   - name: sport
     logicalType: string
     physicalType: STRING
     required: true
-    description: sport
+    description: Sport of the event; 'none' for a concert.
   - name: days_to_event
     logicalType: number
     physicalType: DECIMAL(10,4)
     required: true
-    description: days to event
+    description: Days from the order to the event start.
   - name: prior_orders
     logicalType: integer
     physicalType: INT
     required: true
-    description: prior orders
+    description: Earlier orders by the same person.
   - name: prior_plan_orders
     logicalType: integer
     physicalType: INT
     required: true
-    description: prior plan orders
+    description: Earlier installment-plan orders by the same person.
   - name: label_reached_80
     logicalType: integer
     physicalType: INT
     required: true
-    description: label reached 80
+    description: 'Label: 1 if the plan has reached 80 percent paid (the order is closed_ever), otherwise 0.'
   - name: label_mature
     logicalType: integer
     physicalType: INT
     required: true
-    description: label mature
+    description: 1 when enough time has passed for the plan to have finished (last installment due, plus 3 days) within the
+      payment data, so the label is known. Train only on mature rows.
   quality:
   - name: FPR-001
     type: custom

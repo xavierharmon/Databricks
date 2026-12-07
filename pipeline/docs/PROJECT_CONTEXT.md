@@ -53,7 +53,7 @@ Stages read the **registry in Databricks**, not git, so what runs is exactly wha
 
 - `tools/sync_to_volume.py` + `deploy/sync.yml`: lints first (nothing copies if lint fails), compares by hash, copies contracts (prune: true so the Volume exactly matches the repo), `transforms/gold`, `transforms/audits`, metric view SQL (flattened into `definitions/`), `catalog/` (excluding `principals.yml`), launchers, and builds `code/lakehouse.zip`. Writes `VERSION.json` last (content fingerprint, commit best-effort); the runner logs it at setup. Flags: `--dry-run`, `--verify`, `--prune`, `--dest`, `--commit`. Can itself run as a Databricks Job task from a Git folder.
 - `tools/build_runner_kit.py` builds `dist/runner_kit` (+ `UPLOAD_MAP.md`) for manual upload.
-- `databricks.yml`: bundle `mlb_lakehouse`, targets dev/staging/prod, vars `catalog`, `analyst_group`, `apply_certification`. The CI/CD workflows (`ci.yml`, `deploy.yml`, `contracts.yml`) are described in README/docs but **`.github/` is not in the repo**.
+- `databricks.yml`: bundle `mlb_lakehouse`, targets dev/staging/prod, vars `catalog`, `analyst_group`, `apply_certification`. There is no CI/CD (`.github/` is not in the repo and CI was dropped for now); code reaches Databricks through `tools/sync_to_volume.py`.
 - Recent commit history themes: tix contracts excluded from deployment, then added back; contracts prune to exact-match the Volume; app updates for Databricks App builder.
 
 ## 6. Catalog as code (`pipeline/catalog/`, `tools/catalog_tool.py`)
@@ -68,9 +68,9 @@ YAML for **domains** (baseball_operations, events, sales with subdomains sales/l
 
 Read-only **Databricks App** "Ticket analytics" (`app.py`, `data.py`, `demo.py`, `app.yaml`, `.streamlit/config.toml`, `requirements.txt`). Four tabs: Sales, Installments, Visitors, Models. All SQL lives in `data.py` `QUERIES` (earnings by sale type, closed sales by plan length, be-backs, conversion by price drop, identity methods, top propensity, sales by week/category, model runs); queried via SQL warehouse (`DATABRICKS_WAREHOUSE_ID` from the app resource `sql-warehouse`, `TIX_CATALOG` env, default `pipeline_mlb_dev`). It reads **gold and ml tables, not metric views**. `TIX_DEMO=1` renders invented data for layout preview. Tests: `tests/test_app_data.py`, `tests/test_app_visual.py` (the only tests currently in the repo). Author notes the app has not been proven inside a workspace in the docs' own words.
 
-## 9. Ardoq (`pipeline/ardoq/`)
+## 9. Ardoq (removed)
 
-`sync_to_ardoq.py` pushes Unity Catalog assets (catalog/schema/table/metric view), lineage (`system.access.table_lineage` -> "feeds") and glossary terms (-> "defines") to Ardoq via the transactional Batch API, upsert by `[rootWorkspace, name]`; `--sample` and `--dry-run` modes; `prune` off by default. Needs `config.yml` (copy `config.example.yml`) with Ardoq type/reference IDs and `ARDOQ_API_TOKEN`.
+The Ardoq sync (`pipeline/ardoq/`) was removed on 2026-12-01 because it could never be tested here (Ardoq has no free tier we could confirm, and Free Edition restricts outbound network access). It is recoverable from git history.
 
 ## 10. Docs and handbooks in repo (`pipeline/docs/`)
 
@@ -99,8 +99,8 @@ Read-only **Databricks App** "Ticket analytics" (`app.py`, `data.py`, `demo.py`,
 ## 13. Likely next steps
 
 1. Add tix semantic contracts + metric view SQL (`mv_sales`, `mv_installments`, customer engagement) and point the app at them.
-2. Restore/add CI (`ci.yml`, `deploy.yml`, `contracts.yml`) and a test suite for the runner (plan, failure paths, WAP, zip launcher).
-3. Run `catalog_tool.py publish` for real once a Discover page is confirmed; wire up Ardoq config.
+2. (CI was considered and dropped for now.) The runner test suite exists (see docs/RUNBOOK.md).
+3. Run `catalog_tool.py publish` for real once a Discover page is confirmed (Free Edition has no account-level APIs, so this may not be possible).
 4. Incremental loads / MERGE for large tables; scheduling and alerting for the Job.
 5. Validate contracts against an ODCS tool and flip `strictTypes: true` after first real-workspace run.
 6. Untrack `__pycache__`.

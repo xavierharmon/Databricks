@@ -1,0 +1,238 @@
+# Semantic contract: mv_engagement (consumer-facing, tix).
+# exprHash = fingerprint of each formula. If a formula changes, lint fails until the version is bumped and `contract_tool.py stamp` is run.
+# These tests hold on ANY tix data (reconcile to gold, invariants, bounds). The seed-7 golden numbers live in tests/golden/golden.json and are
+# checked by `verify --fixture seed7`, because a contract test that only passes on fixture data would fail on live data.
+apiVersion: v3.1.0
+kind: DataContract
+id: tix.semantic.mv_engagement
+name: mv_engagement (semantic)
+version: 1.0.0
+status: active
+domain: customer
+dataProduct: tix
+description:
+  purpose: "Governed visitor engagement metrics for tix. A journey is one person and one event, whether or not they bought, so conversion includes visitors who never buy."
+  limitations: "Identity links are probabilistic below the strongest tiers; shared-device sessions are left unattributed on purpose. Counts are within a 30-day window. People is a distinct count and cannot be summed across groups. Treat price effects as signals, not proof."
+  usage: "SELECT dim, MEASURE(measure) FROM semantic.mv_engagement GROUP BY dim. Compare buyers with visitors who left before reading anything into price effects."
+tags:
+- tix
+- semantic
+customProperties:
+- property: layer
+  value: semantic
+- property: owner
+  value: Analytics Engineering
+- property: strictTypes
+  value: false
+slaProperties:
+- property: freshness
+  value: 24
+  unit: h
+  element: mv_engagement
+- property: frequency
+  value: 1
+  unit: d
+  element: mv_engagement
+schema:
+- name: mv_engagement
+  physicalName: semantic.mv_engagement
+  logicalType: object
+  physicalType: view
+  description: "Governed visitor engagement metrics for tix. A journey is one person and one event, whether or not they bought, so conversion includes visitors who never buy."
+  customProperties:
+  - property: definition
+    value: sql/tix/metric_views/mv_engagement.sql
+  - property: dependsOn
+    value:
+    - gold.tix_fact_purchase_journey
+    - gold.tix_dim_event
+  - property: consumers
+    value:
+    - marketing_dashboards
+    - ticket_analytics_app
+  properties:
+  - name: event_category
+    logicalType: string
+    required: false
+    description: "Category of the event the journey is about."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 4bf2536b84b6
+  - name: sport
+    logicalType: string
+    required: false
+    description: "Sport of the event."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 4a7bb64fa278
+  - name: league
+    logicalType: string
+    required: false
+    description: "League of the event."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 1b3e171bc70b
+  - name: sale_type
+    logicalType: string
+    required: false
+    description: "Kind of sale when the journey ended in a purchase."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: aa107efba572
+  - name: saw_price_drop
+    logicalType: string
+    required: false
+    description: yes when a price change below the first-visit price happened between the first visit and the purchase. Always no for a person who did not buy.
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: f3e42825143d
+  - name: journeys
+    logicalType: integer
+    required: false
+    description: "Number of person-and-event journeys, bought or not."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 5c14c3cbd2d3
+  - name: purchases
+    logicalType: integer
+    required: false
+    description: "Journeys that ended in a purchase."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 91d851f29bac
+  - name: conversion_rate
+    logicalType: number
+    required: false
+    description: "Purchases divided by all journeys."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 7d30d8b5071f
+  - name: visits
+    logicalType: integer
+    required: false
+    description: "Sessions that viewed the event."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 3fcb2ae2b7ec
+  - name: be_backs
+    logicalType: integer
+    required: false
+    description: "Return visits: sessions that viewed the event beyond the first one. For a buyer, counted up to and including the purchase session; for a non-buyer, all sessions minus one."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 4db99bf30fc5
+  - name: be_backs_per_purchase
+    logicalType: number
+    required: false
+    description: "Be-backs divided by purchases."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 0369dda8aecf
+  - name: people
+    logicalType: integer
+    required: false
+    description: "Distinct people. Not additive across groups."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: baa585633a9b
+  quality:
+  - name: SEM-TIXE-001
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Journeys, purchases, visits and be-backs by sport equal the gold journey table joined to events."
+    implementation:
+      test_type: reconcile
+      dimensions: 
+      - sport
+      measures: 
+      - journeys
+      - purchases
+      - visits
+      - be_backs
+      tolerance: 0
+      compare_sql: "SELECT e.sport AS sport, COUNT(1) AS journeys, SUM(j.purchased) AS purchases, SUM(j.visits) AS visits, SUM(j.be_backs) AS be_backs FROM gold.tix_fact_purchase_journey j JOIN gold.tix_dim_event e ON j.event_id = e.event_id GROUP BY e.sport"
+  - name: SEM-TIXE-002
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Company-wide totals equal the gold journey table, so the event join must not fan out."
+    implementation:
+      test_type: reconcile
+      dimensions: []
+      measures: 
+      - journeys
+      - purchases
+      - visits
+      - be_backs
+      tolerance: 0
+      compare_sql: "SELECT COUNT(1) AS journeys, SUM(purchased) AS purchases, SUM(visits) AS visits, SUM(be_backs) AS be_backs FROM gold.tix_fact_purchase_journey"
+  - name: SEM-TIXE-003
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Distinct people per sport equals the distinct persons in the gold journeys (distinct counts are not additive)."
+    implementation:
+      test_type: reconcile
+      dimensions: 
+      - sport
+      measures: 
+      - people
+      tolerance: 0
+      compare_sql: "SELECT e.sport AS sport, COUNT(DISTINCT j.person_id) AS people FROM gold.tix_fact_purchase_journey j JOIN gold.tix_dim_event e ON j.event_id = e.event_id GROUP BY e.sport"
+  - name: SEM-TIXE-004
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Conversion rate by sport equals purchases over journeys from the gold table (no average of averages)."
+    implementation:
+      test_type: reconcile
+      dimensions: 
+      - sport
+      measures: 
+      - conversion_rate
+      tolerance: 1e-09
+      compare_sql: "SELECT e.sport AS sport, SUM(j.purchased) / NULLIF(COUNT(1), 0) AS conversion_rate FROM gold.tix_fact_purchase_journey j JOIN gold.tix_dim_event e ON j.event_id = e.event_id GROUP BY e.sport"
+  - name: SEM-TIXE-005
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Conversion rate is a share between 0 and 1 for every sport and price-drop group."
+    implementation:
+      test_type: bounds
+      dimensions: 
+      - sport
+      - saw_price_drop
+      bounds:
+        conversion_rate:
+        - 0
+        - 1

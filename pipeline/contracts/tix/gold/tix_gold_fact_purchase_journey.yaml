@@ -42,74 +42,78 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: journey id
+    description: 'Primary key: the order id for a purchase, or NB-<person>-<event> for a person who viewed an event and never
+      bought.'
     primaryKey: true
     primaryKeyPosition: 1
   - name: person_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: person id
+    description: Person (not customer record) who took this journey.
   - name: event_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: event id
+    description: Event viewed or bought.
   - name: purchased
     logicalType: integer
     physicalType: INT
     required: true
-    description: purchased
+    description: 1 if the journey ended in a purchase, 0 if the person viewed the event and never bought.
   - name: order_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: order id
+    description: Order of the purchase; 'none' when not purchased.
   - name: sale_type
     logicalType: string
     physicalType: STRING
     required: true
-    description: sale type
+    description: Sale type of the order; 'none' when not purchased.
   - name: visits
     logicalType: integer
     physicalType: INT
     required: true
-    description: visits
+    description: 'Sessions that viewed the event: for a buyer, within 30 days up to and including the purchase session; for
+      a non-buyer, all of them.'
   - name: be_backs
     logicalType: integer
     physicalType: INT
     required: true
-    description: be backs
+    description: 'Return visits: visits minus one, never below 0. A buyer who bought on the first visit has 0. See the glossary
+      page ''Be-back''.'
   - name: first_visit_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: first visit ts
+    description: Time of the first qualifying visit, UTC.
   - name: purchase_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: purchase ts
+    description: When the order was placed, UTC; 1970-01-01 for a non-buyer.
   - name: days_to_purchase
     logicalType: number
     physicalType: DECIMAL(10,4)
     required: true
-    description: days to purchase
+    description: Days from the first visit to the purchase, fractional; 0 for a non-buyer.
   - name: price_at_first_visit
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: price at first visit
+    description: Catalog price at the first visit.
   - name: price_at_purchase
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: price at purchase
+    description: Average ticket price on the order; 0 for a non-buyer.
   - name: price_drops_since_first_visit
     logicalType: integer
     physicalType: INT
     required: true
-    description: price drops since first visit
+    description: Price changes between the first visit and the purchase that set the price below the price at first visit;
+      0 for a non-buyer.
   quality:
   - name: FPJ-001
     type: custom

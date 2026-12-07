@@ -39,64 +39,64 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: event id
+    description: Event id. Primary key; joins to every tix fact table.
     primaryKey: true
     primaryKeyPosition: 1
   - name: event_title
     logicalType: string
     physicalType: STRING
     required: true
-    description: event title
+    description: Title of the event as shown to customers.
   - name: event_category
     logicalType: string
     physicalType: STRING
     required: true
-    description: event category
+    description: sport or concert.
   - name: sport
     logicalType: string
     physicalType: STRING
     required: true
-    description: sport
+    description: baseball, football or basketball for a sport event; 'none' for a concert.
   - name: league
     logicalType: string
     physicalType: STRING
     required: true
-    description: league
+    description: League of a sport event; 'none' for a concert.
   - name: venue_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: venue id
+    description: Venue where the event takes place.
   - name: venue_name
     logicalType: string
     physicalType: STRING
     required: true
-    description: venue name
+    description: Name of the venue.
   - name: city
     logicalType: string
     physicalType: STRING
     required: true
-    description: city
+    description: City of the venue.
   - name: timezone
     logicalType: string
     physicalType: STRING
     required: true
-    description: timezone
+    description: Time zone of the venue (for example America/New_York). Gold timestamps are UTC; use this to show local time.
   - name: start_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: start ts
+    description: Event start time, UTC.
   - name: on_sale_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: on sale ts
+    description: When tickets go on sale, UTC.
   - name: status
     logicalType: string
     physicalType: STRING
     required: true
-    description: status
+    description: scheduled or cancelled.
   quality:
   - name: DEV-001
     type: custom

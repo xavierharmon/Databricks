@@ -1,0 +1,228 @@
+# Semantic contract: mv_sales (consumer-facing, tix).
+# exprHash = fingerprint of each formula. If a formula changes, lint fails until the version is bumped and `contract_tool.py stamp` is run.
+# These tests hold on ANY tix data (reconcile to gold, invariants, bounds). The seed-7 golden numbers live in tests/golden/golden.json and are
+# checked by `verify --fixture seed7`, because a contract test that only passes on fixture data would fail on live data.
+apiVersion: v3.1.0
+kind: DataContract
+id: tix.semantic.mv_sales
+name: mv_sales (semantic)
+version: 1.0.0
+status: active
+domain: sales
+dataProduct: tix
+description:
+  purpose: "Governed ticket sales and earnings for tix. Total earnings is fee revenue plus owned-inventory profit and excludes the ticket price on primary sales."
+  limitations: "Revenue is reported on the sale date. Corrections and voids are not modelled yet. Only rows that passed silver quality are included."
+  usage: "SELECT dim, MEASURE(measure) FROM semantic.mv_sales GROUP BY dim. Use this for earnings; query the ledger only for audit questions."
+tags:
+- tix
+- semantic
+customProperties:
+- property: layer
+  value: semantic
+- property: owner
+  value: Analytics Engineering
+- property: strictTypes
+  value: false
+slaProperties:
+- property: freshness
+  value: 24
+  unit: h
+  element: mv_sales
+- property: frequency
+  value: 1
+  unit: d
+  element: mv_sales
+schema:
+- name: mv_sales
+  physicalName: semantic.mv_sales
+  logicalType: object
+  physicalType: view
+  description: "Governed ticket sales and earnings for tix. Total earnings is fee revenue plus owned-inventory profit and excludes the ticket price on primary sales."
+  customProperties:
+  - property: definition
+    value: sql/tix/metric_views/mv_sales.sql
+  - property: dependsOn
+    value:
+    - gold.tix_fact_ticket_transfer
+    - gold.tix_dim_event
+  - property: consumers
+    value:
+    - finance_dashboards
+    - ticket_analytics_app
+  properties:
+  - name: sale_type
+    logicalType: string
+    required: false
+    description: "Kind of ownership transfer (for example primary or resale)."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: aa107efba572
+  - name: sale_month
+    logicalType: timestamp
+    required: false
+    description: "Month of the sale, from the sale timestamp."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 87d46fe612c0
+  - name: event_category
+    logicalType: string
+    required: false
+    description: "Event category on the ledger row."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 5c19eb43cd84
+  - name: sport
+    logicalType: string
+    required: false
+    description: "Sport of the event."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 4a7bb64fa278
+  - name: league
+    logicalType: string
+    required: false
+    description: "League of the event."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 1b3e171bc70b
+  - name: city
+    logicalType: string
+    required: false
+    description: "City of the event venue."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: dc7565387263
+  - name: transfers
+    logicalType: integer
+    required: false
+    description: "Number of ownership transfers."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 5c14c3cbd2d3
+  - name: fee_revenue
+    logicalType: number
+    required: false
+    description: "Sum of buyer and seller fees."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 16f5677b21ae
+  - name: owned_inventory_profit
+    logicalType: number
+    required: false
+    description: "Profit on tickets the company owned: sale price minus cost basis."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 9ef79f724cee
+  - name: total_earnings
+    logicalType: number
+    required: false
+    description: "Fee revenue plus owned-inventory profit. Excludes primary ticket price."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: e4e5def306c9
+  - name: avg_fee_per_transfer
+    logicalType: number
+    required: false
+    description: "Fee revenue divided by transfers."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 02ef7395f294
+  quality:
+  - name: SEM-TIXS-001
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Fee revenue, owned-inventory profit and total earnings by sale type equal the sums from the gold ledger."
+    implementation:
+      test_type: reconcile
+      dimensions: 
+      - sale_type
+      measures: 
+      - transfers
+      - fee_revenue
+      - owned_inventory_profit
+      - total_earnings
+      tolerance: 0.005
+      compare_sql: "SELECT sale_type, COUNT(1) AS transfers, SUM(fee_total) AS fee_revenue, SUM(owned_inventory_profit) AS owned_inventory_profit, SUM(fee_total + owned_inventory_profit) AS total_earnings FROM gold.tix_fact_ticket_transfer GROUP BY sale_type"
+  - name: SEM-TIXS-002
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Company-wide totals equal the gold ledger, so the view loses and duplicates no ledger rows (the event join must not fan out)."
+    implementation:
+      test_type: reconcile
+      dimensions: []
+      measures: 
+      - transfers
+      - fee_revenue
+      - owned_inventory_profit
+      - total_earnings
+      tolerance: 0.005
+      compare_sql: "SELECT COUNT(1) AS transfers, SUM(fee_total) AS fee_revenue, SUM(owned_inventory_profit) AS owned_inventory_profit, SUM(fee_total + owned_inventory_profit) AS total_earnings FROM gold.tix_fact_ticket_transfer"
+  - name: SEM-TIXS-003
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Total earnings is exactly fee revenue plus owned-inventory profit for every sale type."
+    implementation:
+      test_type: reconcile
+      dimensions: 
+      - sale_type
+      measures: 
+      - total_earnings
+      tolerance: 0.005
+      compare_sql: "SELECT sale_type, SUM(fee_total) + SUM(owned_inventory_profit) AS total_earnings FROM gold.tix_fact_ticket_transfer GROUP BY sale_type"
+  - name: SEM-TIXS-004
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Transfers by sport equal the ledger rows whose event is in the event dimension (sport comes from the join)."
+    implementation:
+      test_type: reconcile
+      dimensions: 
+      - sport
+      measures: 
+      - transfers
+      tolerance: 0
+      compare_sql: "SELECT e.sport AS sport, COUNT(1) AS transfers FROM gold.tix_fact_ticket_transfer f JOIN gold.tix_dim_event e ON f.event_id = e.event_id GROUP BY e.sport"
+  - name: SEM-TIXS-005
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Average fee per transfer is not negative."
+    implementation:
+      test_type: bounds
+      dimensions: 
+      - sale_type
+      bounds:
+        avg_fee_per_transfer:
+        - 0
+        - 1000000

@@ -33,7 +33,7 @@ def make_root(base, pipeline_root, version):
     (root / "tests" / "golden").mkdir(parents=True)
     shutil.copytree(pipeline_root / "contracts", root / "contracts")
     shutil.copy(GOLDEN_PATH, root / "tests" / "golden" / "golden.json")
-    (root / "VERSION.json").write_text(json.dumps({"fingerprint": version}))
+    (root / "VERSION.json").write_text(json.dumps({TL.VERSION_KEY: version}))    # the key the real sync writes (see tests/test_version_stamp.py)
     return root
 
 
@@ -56,7 +56,7 @@ def status(results):
 def test_generic_checks_pass_on_a_good_run(run, pipeline_root):
     spark, _, tmp, contracts = run
     res = status(verify_run.generic_checks(spark, "vr1", ["fbl"], str(make_root(tmp, pipeline_root, "v1")), contracts))
-    assert res == {"run_recorded": True, "gold_not_empty[fbl]": True, "no_publish_after_failed_audit[fbl]": True, "code_was_tested": True}
+    assert res == {"run_recorded": True, "gold_not_empty[fbl]": True, "no_publish_after_failed_audit[fbl]": True, "gold_from_one_run[fbl]": True, "code_was_tested": True}
 
 
 def test_code_with_no_passing_test_run_is_flagged(run, pipeline_root):
@@ -76,7 +76,8 @@ def test_wrong_values_pass_every_generic_check_but_not_the_fixture_check(run, pi
         failed = [r[0] for r in verify_run.fixture_checks(spark, "vr1", ["fbl"], str(GOLDEN_PATH)) if not r[1]]
         assert failed == ["fixture_gold_sums[fbl]"], failed
     finally:
-        assert runner.main(base + ["--stages", "gold", "--entities", "dim_player", "--run-id", "vr-restore"], spark=spark) == 0
+        # a FULL gold run, as the Job does: restoring one table alone would leave gold published by two runs (gold_from_one_run would say so)
+        assert runner.main(base + ["--stages", "gold", "--run-id", "vr-restore"], spark=spark) == 0
 
 
 def test_a_publish_after_a_failed_audit_is_flagged(run, pipeline_root):

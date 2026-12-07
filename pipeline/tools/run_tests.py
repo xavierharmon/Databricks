@@ -21,6 +21,10 @@ from datetime import datetime
 class _Count:
     passed = failed = errors = skipped = 0
 
+    def pytest_collectreport(self, report):
+        if report.skipped:                       # a module-level skip (missing pyspark/streamlit, no tools/) happens at collection, not at setup or call
+            self.skipped += 1
+
     def pytest_runtest_logreport(self, report):
         if report.skipped and report.when in ("setup", "call"):
             self.skipped += 1

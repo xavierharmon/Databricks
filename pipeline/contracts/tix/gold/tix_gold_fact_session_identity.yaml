@@ -41,36 +41,40 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: user pseudo id
+    description: Anonymous browser id. Part of the primary key.
     primaryKey: true
     primaryKeyPosition: 1
   - name: ga_session_id
     logicalType: integer
     physicalType: INT
     required: true
-    description: ga session id
+    description: Web session id within the browser id. Part of the primary key.
     primaryKey: true
     primaryKeyPosition: 2
   - name: session_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: session ts
+    description: Time of the session's first event, UTC.
   - name: person_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: person id
+    description: Person behind the session. BOT for automated traffic; UNRESOLVED when no safe attribution exists (for example
+      a shared device without its own evidence).
   - name: method
     logicalType: string
     physicalType: STRING
     required: true
-    description: method
+    description: 'How the person was found: direct_t1 (login), direct_t2 (purchase), direct_t3 (guest checkout email hash),
+      retroactive_same_browser_id, shared_device_direct_t1/t2/t3, shared_device_ambiguous, fingerprint_after_cookie_reset,
+      unresolved or bot. See the glossary page ''Identity stitching''.'
   - name: confidence_pct
     logicalType: integer
     physicalType: INT
     required: true
-    description: confidence pct
+    description: 'How far to trust the attribution, in percent: 95 direct, 90 direct on a shared device, 80 retroactive, 60
+      by fingerprint, 0 for bot, ambiguous or unresolved.'
   quality:
   - name: FSI-001
     type: custom

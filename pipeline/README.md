@@ -1,100 +1,71 @@
-# MLB Lakehouse: learn Bronze / Silver / Gold / Metric Views / Unity Catalog / CI-CD / Ardoq
+# Contract-driven lakehouse on Databricks (FBL baseball + tix ticket marketplace)
 
-A complete, runnable Databricks project built on **real MLB data** (Lahman Baseball Databank, 1871-2020).
-Bronze is raw CSV. You model, then build silver, gold, and governed metric views, then ship it all with
-Databricks Asset Bundles + GitHub Actions and publish the metadata to Ardoq.
+A learning-and-reference project: a **bronze -> silver -> gold -> semantic** lakehouse that is steered by **ODCS v3.1 data contracts written in YAML**.
+A script runner reads the contracts, derives the execution plan from them, enforces them, and always writes a report. Adding a table means adding
+contracts (and a gold transform SQL file), not editing the runner.
+
+**Where the truth lives:** `docs/RUNBOOK.md` (operations, check families, bypass analysis, troubleshooting) and the newest entry of
+`docs/PROJECT_CHANGES.md` (what changed, how to apply it, what is verified and where). This README is only the map.
+
+## Two data products on one engine
+
+| Product | Data | Why it exists |
+|---|---|---|
+| `fbl` | Fictional Baseball League: teams, players, batting. Small, deliberately dirty CSVs with a planted answer key | Teaching DQ, quarantine, contracts and the labs |
+| `tix` | Synthetic ticket marketplace made by `tools/generate_tix_data.py` (seed 7), with an answer key | A larger realistic slice: ownership ledger, fees, installment "closed sales", be-backs, identity stitching, ML features |
+
+Everything is synthetic. Catalog `pipeline_mlb_dev`; runtime root `/Volumes/pipeline_mlb_dev/governance/pipeline`.
+
+## Layout (all of these exist)
 
 ```
-data/lahman/            8 raw CSVs  = your BRONZE source (strings, blanks, cryptic names)
-data/glossary/          business glossary as code (CSV)
-sql/setup/              catalog, schemas, landing volume
-sql/silver/             typing, cleaning, dedupe, constraints
-sql/dq/                 data-quality gates (error blocks the job, warn is recorded)
-sql/gold/               star schema: dim_* and fact_*
-sql/metric_views/       semantic layer (metric view YAML 1.1)
-sql/governance/         comments, tags, grants, certification
-src/notebooks/          thin notebooks that run the SQL (this is what the job executes)
-src/lib/sql_runner.py   renders {{catalog}} and runs cell-separated SQL files
-resources/              the Databricks job (the DAG)
-databricks.yml          the bundle: dev / staging / prod targets
-.github/workflows/      ci.yml (pull requests) and deploy.yml (merge to main)
-ardoq/                  Unity Catalog -> Ardoq sync + metamodel guide
-tests/                  pytest suite + local Spark run of the whole pipeline
-docs/EXERCISES.md       hands-on labs
+run_pipeline.py          launcher a Databricks Job (Python script task) runs
+run_tool.py              launcher for the helper tools: test, verify, probe, generate, stage, check, identity, train, catalog
+lakehouse/               the runner: plan, governance plumbing, one script per layer (stages/)
+src/lib/                 shared engine: contracts, contract checks, DQ engine, policy, publish guard, test log
+contracts/               ODCS contracts: source/ silver/ gold/ semantic/ (fbl) and tix/ (source silver gold semantic)
+contracts_reference/     the FBL answer key for the lab handbook
+policy/                  per-environment data-quality action overrides
+transforms/gold/         one SELECT per gold table;  transforms/audits/  whole-table SQL audits
+sql/fbl/metric_views/    FBL metric views;  sql/tix/metric_views/  tix metric views
+catalog/                 domains, glossary pages and data products as YAML (catalog_tool.py)
+app/                     read-only Streamlit "Ticket analytics" Databricks App
+data/fbl/                the shipped FBL CSVs (the fixture)
+tools/                   contract_tool, sync_to_volume, catalog_tool, governance_sql, probe_workspace, verify_run, run_tests, generators
+tests/                   Tier A (no Spark), Tier B (Spark), slow tier (full fbl+tix run); golden numbers in tests/golden/
+docs/                    RUNBOOK, PROJECT_CHANGES, DATA_CONTRACTS, the Script Runner Lab Handbook
+databricks.yml, resources/   an Asset Bundle for the older notebook-era Jobs (see "Older routes")
 ```
 
-## Quick start (about 15 minutes)
+## Daily commands (Windows PowerShell, Python only; no Spark needed)
 
-**0. Prove it works without Databricks** (needs Python 3.10+ and Java 17+):
-```bash
-pip install -r requirements-dev.txt
-pytest -q                              # static tests
-python tests/local_pipeline_check.py   # runs silver -> DQ -> gold -> metric-view expressions on the real CSVs
+```powershell
+py -m pytest -m "not spark"                      # Tier A: expect all passed (see the newest PROJECT_CHANGES entry for the number)
+py tools\contract_tool.py lint                   # contracts and metric view stamps agree
+py tools\contract_tool.py plan                   # the execution plan the contracts imply
+py tools\sync_to_volume.py --dry-run             # lints first, then shows what would be copied to the Volume
+py tools\catalog_tool.py lint                    # catalog pages and products point at real contracts
 ```
 
-**1. Deploy to your workspace** (needs a recent Databricks CLI and serverless compute enabled):
-```bash
-databricks auth login --host https://<your-workspace-url>
-databricks bundle validate -t dev
-databricks bundle deploy   -t dev
-databricks bundle run mlb_medallion -t dev      # creates catalog mlb_dev and builds everything
-```
-If `CREATE CATALOG` is blocked in your workspace, create `mlb_dev` once in Catalog Explorer, then re-run.
+Code reaches Databricks with `tools/sync_to_volume.py` (lint first, exact mirror, `VERSION.json` written last). There is no CI/CD; that was dropped on purpose.
 
-**2. Explore:** Catalog Explorer > `mlb_dev` > bronze / silver / gold / semantic. Open `semantic.mv_batting`, then try:
-```sql
-SELECT season, MEASURE(home_runs) AS hr, MEASURE(ops) AS ops
-FROM mlb_dev.semantic.mv_batting
-WHERE season >= 1990
-GROUP BY season ORDER BY season;
-```
+## Run it in Databricks
 
-**Pasting SQL into the SQL editor?** The editor flags `{{catalog}}` as a legacy parameter. Run `python tools/render_sql.py --catalog <your_catalog>` and paste from `rendered/<your_catalog>/` instead.
+A Databricks Job (`tix-platform`, a Python script task per step, created in the workspace) runs: sync, tests, generate, check, deliver, pipeline, then
+tag / train_model / verify. Parameters for each task are in `docs/RUNBOOK.md` section 5.4. The key numbers a healthy run must produce are in the RUNBOOK
+and in `tests/golden/golden.json` (FBL: 46 rejected rows, gold 8/31/53; tix seed 7: 2,319 ledger rows, total earnings 29,958.81).
 
-**No CLI or GitHub (manual mode)?** Follow `docs/MANUAL_MODE.md`: everything runs in the SQL editor plus one file upload.
+## Learn
 
-**Want to add PySpark?** See `docs/PYSPARK_STARTER.md` (profiling, loops, a quality gate that fails, and a notebook that runs your SQL files).
+`docs/Script_Runner_Lab_Handbook.pdf` (Markdown source in `docs/script_runner_handbook_md/`) builds the pipeline one entity at a time, and each lab ends
+with "break it on purpose". `docs/DATA_CONTRACTS.md` explains the contract format.
 
-**Data-quality pipeline with dirty fictitious data?** See `docs/DQ_PIPELINE.md` and `docs/DQ_ANSWER_KEY.md` (quarantine, auto-fixes, gold NULL guarantee, report + notification).
+## Older routes (kept, partly retired)
 
-**Data contracts (source > silver > gold > semantic) enforced by the pipeline?** See `docs/DATA_CONTRACTS.md` and the `contracts/` folder.
-
-**3. Learn:** follow the weekend plan, then `docs/EXERCISES.md`.
-
-## CI/CD setup (GitHub)
-Repository secrets: `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` (a service principal with
-OAuth M2M), `ARDOQ_API_TOKEN`. Repository variables: `DATABRICKS_WAREHOUSE_ID`, `ARDOQ_CONFIG_YAML`.
-Create GitHub Environments `staging` and `prod`; add **required reviewers** to `prod`.
-Grant the service principal: `CREATE CATALOG` (or pre-create `mlb_stg` / `mlb_prod` and grant ALL PRIVILEGES), and
-`CAN USE` on a SQL warehouse for the Ardoq sync.
-
-Flow: PR -> `ci.yml` (tests, validate, deploy to **staging**, run job incl. DQ gates) -> merge -> `deploy.yml`
-(approval, deploy to **prod**, run job, sync Ardoq).
+* **FBL notebooks** (`src/notebooks/`, `resources/fbl_dq_pipeline.job.yml`, `docs/DQ_PIPELINE.md`): still works; its engine is `src/lib/fbl_pipeline.py`.
+* **Lahman notebooks** (`src/notebooks/0*.py`, `resources/mlb_pipeline.job.yml`, `sql/metric_views/`, `sql/gold/`, `sql/governance/`): the original real-MLB route.
+  **It does not run as shipped**: the Lahman CSVs (`data/lahman/`) and the silver SQL (`sql/silver/`) are not in this repo. Only its metric view definitions and
+  semantic contracts remain. Treat it as reference, or restore those files from git history if you want it back.
 
 ## Data license
-Lahman / Chadwick Bureau Baseball Databank, CC BY-SA 3.0. See `data/lahman/ATTRIBUTION.md`.
-
-## Script runner edition (no notebooks)
-
-A second way to run the FBL pipeline: plain Python scripts and a runner, steered by ODCS contracts you write yourself.
-
-```
-run_pipeline.py              launcher a Databricks Job (Python script task) runs
-lakehouse/                   runner, planner, governance plumbing, one script per layer (stages/)
-transforms/gold/*.sql        one SELECT per gold table
-student/contracts/           where you write your own contracts (reference answer key: contracts/)
-tools/build_runner_kit.py    builds dist/runner_kit: the exact folders to upload to your Volumes
-tools/contract_tool.py       lint | plan | typed-sql | compare --mine | stamp | diff | export-rules
-tests/check_runner.py        end-to-end local checks (plan, failures, write-audit-publish, zip launcher)
-```
-
-Quick start on your computer:
-
-```bash
-python tools/contract_tool.py plan                          # the execution plan derived from the reference contracts
-python tools/build_runner_kit.py                            # then upload dist/runner_kit as described in UPLOAD_MAP.md
-python run_pipeline.py --catalog mlb_dev --pipeline-root <Volume path> --data-root <Volume path> --plan-only true
-```
-
-The labs are in `docs/Script_Runner_Lab_Handbook.pdf` (also copied into the kit; the Markdown source is in `docs/script_runner_handbook_md/`, and an editable online edition exists as a Claude Doc). They build the pipeline one entity at a time. The older notebook
-route (`src/notebooks/`, `docs/`) still works and is covered by its own tests.
+Lahman / Chadwick Bureau Baseball Databank (the original route) is CC BY-SA 3.0. The FBL and tix data are synthetic.

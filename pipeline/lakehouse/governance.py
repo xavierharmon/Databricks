@@ -10,6 +10,7 @@ from pyspark.sql import functions as F
 
 from lib.contract_checks import CONTRACT_RESULTS_DDL, REGISTRY_DDL, ContractFailure, write_results
 from lib import policy as P
+from lib import publish_guard as PG
 from lib import test_log as TL
 from lakehouse.errors import StageFailure
 from lib.contracts import (checksum, compile_all_rules, cprops, layer_of, lint, load_metric_view_definition, main_object, parse_yaml)
@@ -29,7 +30,8 @@ def ensure_objects(ctx):
                        ("data_contracts_history", REGISTRY_DDL), ("contract_results", CONTRACT_RESULTS_DDL),
                        ("pipeline_step_log", STEP_LOG_DDL),
                        ("dq_action_overrides", P.OVERRIDES_DDL), ("dq_policy_history", P.HISTORY_DDL), ("test_runs", TL.TEST_RUNS_DDL),
-                       ("run_verification", TL.RUN_VERIFICATION_DDL)]:
+                       ("run_verification", TL.RUN_VERIFICATION_DDL),
+                       ("gold_audit_fingerprint", PG.FINGERPRINT_DDL), ("gold_publish_log", PG.PUBLISH_LOG_DDL)]:
         s.sql(f"CREATE TABLE IF NOT EXISTS governance.{table} ({ddl})")
     s.sql("""CREATE OR REPLACE VIEW governance.v_dq_summary AS
         SELECT * FROM governance.dq_table_stats

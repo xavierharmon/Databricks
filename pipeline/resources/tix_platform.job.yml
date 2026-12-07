@@ -1,0 +1,219 @@
+# EXPORTED from the Databricks UI (Jobs > tix-platform > ... > Edit as YAML), 2026-12-04, then saved here unchanged except for these comments.
+# This is the script-runner Job the project actually runs. Until this file existed it lived ONLY in Databricks.
+#
+# COMMENT OWNERSHIP (Update 9): `tag` writes TAGS only. `governance` writes every table and column comment, from the contracts, and runs after `tag`.
+#   OPEN ITEMS in this file: (1) `verify` has no --fixture while `generate` uses non-default settings, so verify may compare against the wrong reference;
+#   (2) there is no `certify` task yet (it must depend on `verify` and `governance`, and a closed gate still exits 0). See docs/RUNBOOK.md 10b.
+#
+# READ BEFORE `bundle deploy`:
+#   * Deploying this file does NOT update your existing hand-made job. Without a bind, the bundle creates a SECOND job
+#     ("[dev <you>] tix-platform" in dev mode). Both would point at the same Volume and write the same tables.
+#     To make the bundle manage the existing job instead: databricks bundle deployment bind tix_platform <job_id>
+#     (the job id is in the Job's URL). Do that before the first deploy.
+#   * Paths and the catalog are hard-coded exactly as exported (/Workspace/Users/xharmon014@gmail.com/..., pipeline_mlb_dev).
+#     That is faithful, but it means the staging and prod targets would still point at dev. Parameterising them is a separate change.
+#   * tests/test_repo_consistency.py checks this file (tool names exist, dependencies resolve, one catalog throughout).
+resources:
+  jobs:
+    tix_platform:
+      name: tix-platform
+      tasks:
+        - task_key: sync_to_volume
+          spark_python_task:
+            python_file: /Workspace/Users/xharmon014@gmail.com/Databricks/pipeline/tools/sync_to_volume.py
+            parameters:
+              - --repo-root
+              - /Workspace/Users/xharmon014@gmail.com/Databricks/pipeline
+              - --dest
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --prune
+          environment_key: Default
+        - task_key: lakehouse_tests
+          depends_on:
+            - task_key: sync_to_volume
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - test
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - -m
+              - spark
+              - --min-passed
+              - "13"
+              - --catalog
+              - pipeline_mlb_dev
+              - --run-id
+              - "{{job.run_id}}"
+          environment_key: Default
+        - task_key: generate
+          depends_on:
+            - task_key: lakehouse_tests
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - generate
+              - --out
+              - /Volumes/pipeline_mlb_dev/bronze/landing/tix_generated
+              - --seed
+              - "7"
+              - --batches
+              - "6"
+              - --signal
+              - strong
+              - --nonbuyer-ratio
+              - "3"
+              - --plan-interval-days
+              - "3"
+              - --history-rate
+              - "30"
+              - --batch-rate
+              - "50"
+          environment_key: Default
+        - task_key: check
+          depends_on:
+            - task_key: generate
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - check
+              - /Volumes/pipeline_mlb_dev/bronze/landing/tix_generated
+          environment_key: Default
+        - task_key: deliver
+          depends_on:
+            - task_key: check
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - stage
+              - --src
+              - /Volumes/pipeline_mlb_dev/bronze/landing/tix_generated
+              - --dst
+              - /Volumes/pipeline_mlb_dev/bronze/landing/tix
+              - --through
+              - "6"
+              - --reset
+          environment_key: Default
+        - task_key: pipeline
+          depends_on:
+            - task_key: deliver
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_pipeline.py
+            parameters:
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --data-root
+              - /Volumes/pipeline_mlb_dev/bronze/landing
+              - --run-id
+              - "{{job.run_id}}"
+              - --contracts-dir
+              - "{{job.parameters.contracts_dir}}"
+              - --steps
+              - "{{job.parameters.steps}}"
+              - --stages
+              - "{{job.parameters.stages}}"
+              - --entities
+              - "{{job.parameters.entities}}"
+              - --plan-only
+              - "{{job.parameters.plan_only}}"
+              - --fail-on-rejects
+              - "{{job.parameters.fail_on_rejects}}"
+              - --product
+              - "{{job.parameters.product}}"
+          environment_key: Default
+        - task_key: tag
+          depends_on:
+            - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - catalog
+              - --catalog-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/catalog
+              - --contracts
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/contracts
+              - tags-apply
+              - --catalog
+              - pipeline_mlb_dev
+          environment_key: Default
+        - task_key: governance
+          depends_on:
+            - task_key: tag
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - governance
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --apply
+          environment_key: Default
+        - task_key: train_model
+          depends_on:
+            - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - train
+              - --catalog
+              - pipeline_mlb_dev
+          environment_key: Default
+        - task_key: verify
+          depends_on:
+            - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - verify
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --run-id
+              - "{{job.run_id}}"
+              - --product
+              - fbl,tix
+          environment_key: Default
+      queue:
+        enabled: true
+      parameters:
+        - name: contracts_dir
+          default: /Volumes/pipeline_mlb_dev/governance/pipeline/contracts
+        - name: entities
+          default: all
+        - name: fail_on_rejects
+          default: "false"
+        - name: plan_only
+          default: "false"
+        - name: product
+          default: all
+        - name: stages
+          default: all
+        - name: steps
+          default: all
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+      performance_target: PERFORMANCE_OPTIMIZED

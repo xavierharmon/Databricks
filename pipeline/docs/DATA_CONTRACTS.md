@@ -72,12 +72,10 @@ Stages read the **registry in Databricks**, not files in git, so what runs is ex
 
 You can also upload the YAML files themselves instead of the bundle (needs PyYAML on the cluster), or skip uploading entirely: the notebook carries a built-in copy of the contracts as of the day it was built (`python tools/build_fbl_notebook.py` refreshes it). An uploaded bundle always wins over the built-in copy.
 
-## Automated movement (when you are ready)
+## Automated movement
 
-`.github/workflows/contracts.yml` is written for this and has not been run against your workspace:
-- **Pull request:** lint, run the contract tests, and run `contract_tool.py diff --git-ref origin/<base>` to block breaking changes without a major version bump.
-- **Merge to `main`:** build the bundle and copy it into the prod Volume with `databricks fs cp`. The next run of the Job's `contracts_publish` task enforces it. A commented line shows how to trigger the Job immediately.
-- It uses the same service-principal secrets as `deploy.yml`. For a deploy-with-code approach you could instead sync `contracts/` as bundle files and read them from the workspace; the Volume route keeps data and contract versions together.
+There is no automation: contracts reach the Volume with `python tools/sync_to_volume.py`, which lints first. To check a change against the last version by hand, run
+`contract_tool.py diff --git-ref origin/<base>` (it blocks breaking changes made without a major version bump).
 
 ## Semantic contracts for consumers
 

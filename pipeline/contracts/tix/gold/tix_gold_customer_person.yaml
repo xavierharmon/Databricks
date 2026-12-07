@@ -40,14 +40,15 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: customer id
+    description: Customer record id. Primary key; joins to dim_customer.
     primaryKey: true
     primaryKeyPosition: 1
   - name: person_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: person id
+    description: 'The person this record belongs to: the lowest customer_id among all records matched to that person. Several
+      customer records can share one person_id.'
   quality:
   - name: CPE-001
     type: custom

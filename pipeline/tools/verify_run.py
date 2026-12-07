@@ -7,6 +7,7 @@ Two kinds of check, and the difference matters:
   GENERIC (always run, any data): they test the pipeline's own bookkeeping, so they stay true on live data.
     - the run left a step log;  every published gold table is non-empty;
     - no gold table was published by a run whose gold audit failed (catches a bypassed publish guard);
+    - every gold table of a product was last published by the same run (a crash part-way through publish leaves a mix);
     - the code that ran has a passing test run on record (the gate really ran, on THIS code version).
   FIXTURE (only with --fixture seed7): compare the run with tests/golden/golden.json. These are only true when the input is the fixed
     fixture (the shipped FBL files and the seed-7 tix generator). Never pass --fixture for live data: it would fail for good reasons.
@@ -33,7 +34,7 @@ def _take(argv, name, default=None):
 
 
 def generic_checks(spark, run_id, products, root, contracts):
-    from lib import test_log
+    from lib import publish_guard as PG, test_log
     from lib.contracts import cprops, main_object
     out = []
     steps = {r.step: r.status for r in spark.table("governance.pipeline_step_log").where(f"run_id = '{run_id}'").collect()}
@@ -53,6 +54,10 @@ def generic_checks(spark, run_id, products, root, contracts):
                                  & (cr.severity == "error") & (~cr.passed)).count()
         out.append((f"no_publish_after_failed_audit[{p}]", not (published and (bad_rules or bad_contracts)),
                     "published only when every gold audit passed", f"published={published}, failing rules={bad_rules}, broken contracts={bad_contracts}", ""))
+        ids, unlogged, mixed = PG.mixed_runs(spark, [main_object(c)["physicalName"] for c in contracts.layer("gold", p)])
+        out.append((f"gold_from_one_run[{p}]", not mixed, "every gold table was last published by the same run",
+                    f"last published by {sorted(set(ids.values())) or 'no log yet'}; never logged: {unlogged or 'none'}",
+                    "a crash part-way through gold-publish leaves gold from two runs: run the Job again, it rebuilds and republishes every table"))
     version = test_log.code_version(root)
     tested = 0
     if version:

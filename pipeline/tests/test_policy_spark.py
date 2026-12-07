@@ -33,7 +33,7 @@ from lib.contracts import compile_all_rules    # noqa: E402
 def flat_definitions(root, dest):
     """What tools/sync_to_volume.py does for the runner: every metric view SQL file, flattened into one folder."""
     dest.mkdir(exist_ok=True)
-    for pattern in ("sql/metric_views/*.sql", "sql/fbl/metric_views/*.sql"):
+    for pattern in ("sql/metric_views/*.sql", "sql/fbl/metric_views/*.sql", "sql/tix/metric_views/*.sql"):
         for f in root.glob(pattern):
             (dest / f.name).write_text(f.read_text())
     return load_definitions(str(dest))

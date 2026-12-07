@@ -35,13 +35,4 @@ Do these in order. Each one breaks or extends something so you learn why the des
 21. Use `system.access.table_lineage` to draw lineage from `bronze.lahman_batting` to `semantic.mv_batting`. Compare with the lineage graph in Catalog Explorer.
 22. Create a Unity Catalog **domain** called Baseball Operations and assign the gold and semantic schemas to it. Write two glossary entries as UC Pages (check your workspace for the feature).
 
-## CI/CD
-23. Break a metric view (typo in a column). Open a PR. Which check fails first, and how fast?
-24. Break a DQ rule on purpose in staging. Watch the job stop before `gold`.
-25. Add a `schedule:` to the job in `prod` only.
-26. Add a path filter so docs-only PRs skip the Databricks deploy.
-27. Move to GitHub OIDC federation instead of a client secret.
-
-## Ardoq
-28. Run the Ardoq sync with `--sample --dry-run`, read the payload, then point it at your sandbox workspace.
-29. Add a new component type `Dashboard` and a `consumes` reference from dashboards to metric views.
+## (exercises 23 to 29 were CI/CD and Ardoq; both were dropped, so the numbers are left unused)

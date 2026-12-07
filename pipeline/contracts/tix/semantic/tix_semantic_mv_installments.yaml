@@ -1,0 +1,225 @@
+# Semantic contract: mv_installments (consumer-facing, tix).
+# exprHash = fingerprint of each formula. If a formula changes, lint fails until the version is bumped and `contract_tool.py stamp` is run.
+# These tests hold on ANY tix data (reconcile to gold, invariants, bounds). The seed-7 golden numbers live in tests/golden/golden.json and are
+# checked by `verify --fixture seed7`, because a contract test that only passes on fixture data would fail on live data.
+apiVersion: v3.1.0
+kind: DataContract
+id: tix.semantic.mv_installments
+name: mv_installments (semantic)
+version: 1.0.0
+status: active
+domain: sales
+dataProduct: tix
+description:
+  purpose: "Governed order and installment metrics for tix. A closed sale is an order whose net captured payments reached 80 percent of its total."
+  limitations: "Closed is decided by amount in whole cents, not by counting payments. Closed-ever never un-closes; closed-now reflects refunds and chargebacks. Revenue is reported on the order date."
+  usage: "SELECT dim, MEASURE(measure) FROM semantic.mv_installments GROUP BY dim. Use closed_ever for how many orders ever reached the threshold."
+tags:
+- tix
+- semantic
+customProperties:
+- property: layer
+  value: semantic
+- property: owner
+  value: Analytics Engineering
+- property: strictTypes
+  value: false
+slaProperties:
+- property: freshness
+  value: 24
+  unit: h
+  element: mv_installments
+- property: frequency
+  value: 1
+  unit: d
+  element: mv_installments
+schema:
+- name: mv_installments
+  physicalName: semantic.mv_installments
+  logicalType: object
+  physicalType: view
+  description: "Governed order and installment metrics for tix. A closed sale is an order whose net captured payments reached 80 percent of its total."
+  customProperties:
+  - property: definition
+    value: sql/tix/metric_views/mv_installments.sql
+  - property: dependsOn
+    value:
+    - gold.tix_fact_order_payment_status
+    - gold.tix_dim_event
+  - property: consumers
+    value:
+    - finance_dashboards
+    - ticket_analytics_app
+  properties:
+  - name: sale_type
+    logicalType: string
+    required: false
+    description: Kind of sale on the order. This view covers primary orders only, so it is always primary.
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: aa107efba572
+  - name: plan_length
+    logicalType: integer
+    required: false
+    description: "Number of installment payments on the order."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 9034872064aa
+  - name: order_month
+    logicalType: timestamp
+    required: false
+    description: "Month the order was placed."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 9f0c755a7ed9
+  - name: event_category
+    logicalType: string
+    required: false
+    description: "Category of the event ordered."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 4bf2536b84b6
+  - name: sport
+    logicalType: string
+    required: false
+    description: "Sport of the event ordered."
+    customProperties:
+    - property: kind
+      value: field
+    - property: exprHash
+      value: 4a7bb64fa278
+  - name: orders
+    logicalType: integer
+    required: false
+    description: "Number of primary orders."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 5c14c3cbd2d3
+  - name: plan_orders
+    logicalType: integer
+    required: false
+    description: "Orders paid in installments."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 704e53785498
+  - name: order_value
+    logicalType: number
+    required: false
+    description: "Sum of order totals."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: a113845616d1
+  - name: net_paid
+    logicalType: number
+    required: false
+    description: "Net captured payments: captures minus refunds and chargebacks."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 54fa114c49c6
+  - name: closed_ever
+    logicalType: integer
+    required: false
+    description: "Orders whose net payments have ever reached 80 percent of the total."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: 6a4a95df0a9d
+  - name: closed_now
+    logicalType: integer
+    required: false
+    description: "Orders whose net payments currently meet 80 percent of the total."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: bfd5e23fc9bf
+  - name: closed_rate_ever
+    logicalType: number
+    required: false
+    description: "Closed-ever orders divided by all orders."
+    customProperties:
+    - property: kind
+      value: measure
+    - property: exprHash
+      value: f14ac5dd700b
+  quality:
+  - name: SEM-TIXI-001
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Orders, closed sales and net paid by plan length equal the gold order table."
+    implementation:
+      test_type: reconcile
+      dimensions: 
+      - plan_length
+      measures: 
+      - orders
+      - plan_orders
+      - closed_ever
+      - closed_now
+      - net_paid
+      tolerance: 0.005
+      compare_sql: "SELECT num_payments AS plan_length, COUNT(1) AS orders, SUM(is_plan) AS plan_orders, SUM(closed_ever) AS closed_ever, SUM(closed_now) AS closed_now, SUM(net_paid) AS net_paid FROM gold.tix_fact_order_payment_status GROUP BY num_payments"
+  - name: SEM-TIXI-002
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Company-wide totals equal the gold order table, so the event join must not fan out."
+    implementation:
+      test_type: reconcile
+      dimensions: []
+      measures: 
+      - orders
+      - order_value
+      - net_paid
+      - closed_ever
+      - closed_now
+      tolerance: 0.005
+      compare_sql: "SELECT COUNT(1) AS orders, SUM(total_amount) AS order_value, SUM(net_paid) AS net_paid, SUM(closed_ever) AS closed_ever, SUM(closed_now) AS closed_now FROM gold.tix_fact_order_payment_status"
+  - name: SEM-TIXI-003
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "Closed-rate by plan length equals closed orders over all orders from the gold table (no average of averages)."
+    implementation:
+      test_type: reconcile
+      dimensions: 
+      - plan_length
+      measures: 
+      - closed_rate_ever
+      tolerance: 1e-09
+      compare_sql: "SELECT num_payments AS plan_length, SUM(closed_ever) / NULLIF(COUNT(1), 0) AS closed_rate_ever FROM gold.tix_fact_order_payment_status GROUP BY num_payments"
+  - name: SEM-TIXI-004
+    type: custom
+    engine: fbl-semantic-checks
+    dimension: accuracy
+    severity: error
+    description: "The closed rate is a share between 0 and 1 for every plan length."
+    implementation:
+      test_type: bounds
+      dimensions: 
+      - plan_length
+      bounds:
+        closed_rate_ever:
+        - 0
+        - 1

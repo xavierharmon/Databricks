@@ -16,6 +16,7 @@ from lakehouse.governance import append, stats_df
 from lib.contract_checks import raise_if_broken, schema_conformance, write_results
 from lib.contracts import cprops, main_object
 from lib.dq_engine import RESULTS_DDL, apply_rules, load_rules, raise_if_failed
+from lib import publish_guard as PG
 
 
 def stage_table(physical: str) -> str:
@@ -79,6 +80,7 @@ def build(ctx, entity):
     append(res, "governance.dq_rule_results")
     rows = schema_conformance(spark, ctx.run_id, gc, table=stage)
     write_results(spark, rows)
+    PG.record_fingerprint(spark, ctx.run_id, stage)          # what publish() will insist is still true: this is the content that was audited
     ctx.log(f"  {stage}: {gold_n} rows audited  [contract {gc['id']} v{gc['version']}]")
     raise_if_failed(res)
     raise_if_broken(rows)
@@ -104,14 +106,19 @@ def publish(ctx):
     if failed_rules or broken_contracts:
         why = [f"{r.table_name}:{r.rule_id} ({r.violations})" for r in failed_rules[:5]] + [f"{r.contract_id}:{r.check_name}" for r in broken_contracts[:5]]
         raise StageFailure("refusing to publish: this run's gold audit did not pass: " + "; ".join(why))
-    for gc in golds:
+    todo = [gc for gc in golds if cprops(main_object(gc))["entity"] in audited]
+    # Check every staged table against its audit-time fingerprint BEFORE copying any (all-or-nothing on this check): the audit vouched for that
+    # content, so publish only what is still exactly it.
+    changed = PG.changed_since_audit(spark, ctx.run_id, [stage_table(main_object(gc)["physicalName"]) for gc in todo])
+    if changed:
+        raise StageFailure("refusing to publish: a staged table is not what was audited: " + "; ".join(changed[:5]))
+    for gc in todo:
         entity = cprops(main_object(gc))["entity"]
-        if entity not in audited:
-            continue
         physical = main_object(gc)["physicalName"]
         df = spark.table(stage_table(physical))
         df.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(physical)
         n = spark.table(physical).count()
+        PG.log_publish(spark, ctx.run_id, physical, n)           # one row per table: a crash part-way is then visible (tools/verify_run.py)
         append(stats_df(spark, dict(run_id=ctx.run_id, layer="gold", table_name=entity, rows_in=n, rows_deduped=0,
                                     rows_standardized=0, rows_warned=0, rows_rejected=0, rows_out=n)), "governance.dq_table_stats")
         ctx.log(f"  published {physical}: {n} rows")

@@ -41,69 +41,71 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: order id
+    description: Order id. Primary key. Primary-sale orders only.
     primaryKey: true
     primaryKeyPosition: 1
   - name: customer_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: customer id
+    description: Customer record that placed the order (a record, not necessarily a distinct person).
   - name: event_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: event id
+    description: Event the order is for.
   - name: order_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: order ts
+    description: When the order was placed, UTC.
   - name: sale_type
     logicalType: string
     physicalType: STRING
     required: true
-    description: sale type
+    description: Always primary in this table.
   - name: total_amount
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: total amount
+    description: Order total.
   - name: num_payments
     logicalType: integer
     physicalType: INT
     required: true
-    description: num payments
+    description: Number of installments in the plan; 1 means paid in full.
   - name: is_plan
     logicalType: integer
     physicalType: INT
     required: true
-    description: is plan
+    description: 1 when the order is an installment plan (more than one payment), otherwise 0.
   - name: net_paid
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: net paid
+    description: 'Net captured money so far: captures minus refunds and chargebacks.'
   - name: payments_captured
     logicalType: integer
     physicalType: INT
     required: true
-    description: payments captured
+    description: Number of payments captured successfully.
   - name: first_closed_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: first closed ts
+    description: First time net paid reached 80 percent of the total; a later refund never erases it. 1970-01-01 means the
+      order has never closed.
   - name: closed_ever
     logicalType: integer
     physicalType: INT
     required: true
-    description: closed ever
+    description: 1 if the order has ever reached 80 percent paid (a closed sale), otherwise 0.
   - name: closed_now
     logicalType: integer
     physicalType: INT
     required: true
-    description: closed now
+    description: 1 if net paid is at least 80 percent of the total right now. Can be 0 for an order that closed earlier and
+      was then refunded.
   quality:
   - name: FOP-001
     type: custom

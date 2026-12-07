@@ -95,12 +95,12 @@ schema:
     logicalType: integer
     physicalType: INT
     required: true
-    description: Doubles.
+    description: "Doubles: hits on which the batter reached second base."
   - name: triples
     logicalType: integer
     physicalType: INT
     required: true
-    description: Triples.
+    description: "Triples: hits on which the batter reached third base."
   - name: hr
     logicalType: integer
     physicalType: INT

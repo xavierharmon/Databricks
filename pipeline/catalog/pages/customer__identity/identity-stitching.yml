@@ -7,7 +7,7 @@ owner: marketing_analytics
 state: published
 related_assets:
 - kind: contract
-  name: tix.silver.identity_map
+  name: tix.gold.fact_session_identity
 sources: []
 body: |
   ## Signals, strongest first

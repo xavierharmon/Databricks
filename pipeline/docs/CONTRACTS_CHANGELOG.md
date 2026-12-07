@@ -50,3 +50,7 @@ Add under the other pointer lines in your project README:
 4. **A broken contract fails the job**, in the same way a failed gate does. Interface type mismatches are warnings until you set `strictTypes: true`.
 5. **New object created:** `semantic.mv_fbl_batting` and `semantic.mv_fbl_roster` (needs metric view support on your compute).
 6. **Verification:** `pytest -q` (58 tests) and `python tests/check_fbl_pipeline.py`.
+
+## Update 8 (2026-12-04): descriptions only
+
+Property descriptions were rewritten in 11 `contracts/tix/gold/*.yaml` (generated from `tools/tix_gold_descriptions.py`), `contracts/gold/fbl_gold_fact_batting.yaml`, both `contracts/semantic/fbl_semantic_*.yaml` and two tix semantic contracts. No schema, rule, key or SLA changed, and no `version` was bumped.

@@ -40,43 +40,45 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: person id
+    description: Person who viewed the event, taken from fact_session_identity. Can be BOT or UNRESOLVED; analyses of people
+      should exclude those.
   - name: event_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: event id
+    description: Event whose page was viewed. Part of the primary key.
     primaryKey: true
     primaryKeyPosition: 3
   - name: user_pseudo_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: user pseudo id
+    description: Anonymous browser id. Part of the primary key.
     primaryKey: true
     primaryKeyPosition: 1
   - name: ga_session_id
     logicalType: integer
     physicalType: INT
     required: true
-    description: ga session id
+    description: Web session id. Part of the primary key.
     primaryKey: true
     primaryKeyPosition: 2
   - name: section
     logicalType: string
     physicalType: STRING
     required: true
-    description: section
+    description: Seating section viewed; 'none' if none was recorded.
   - name: visit_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: visit ts
+    description: Time of the session's first view of this event, UTC.
   - name: price_at_visit
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: price at visit
+    description: Catalog price for the event and section at the time of the view (latest price change at or before it); falls
+      back to the price shown on the page, then 0. See the glossary page 'Price at visit'.
   quality:
   - name: FEV-001
     type: custom

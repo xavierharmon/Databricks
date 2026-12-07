@@ -15,7 +15,8 @@ import pytest
 pytest.importorskip("pyspark")
 pytestmark = [pytest.mark.spark, pytest.mark.slow]
 
-from helpers import fbl_landing, flat_definitions, load_golden, require_local_spark, reset_schemas, update_golden_or_skip   # noqa: E402
+from helpers import (fbl_landing, flat_definitions, load_golden, metric_view_executor, require_local_spark, reset_schemas,   # noqa: E402
+                     update_golden_or_skip)
 from lakehouse import runner                                                             # noqa: E402
 from lakehouse.cli import add_common_args                                                # noqa: E402
 from lakehouse.context import make_context                                              # noqa: E402
@@ -77,6 +78,60 @@ def test_the_recorded_business_numbers(lab):
     assert spark.table("silver.tix_ticket_transaction").count() == 2319
     ops = spark.table("gold.tix_fact_order_payment_status")
     assert ops.selectExpr("sum(closed_ever)", "sum(closed_now)", "sum(is_plan)").first() == (620, 619, 300)
+
+
+TIX_VIEWS = ("mv_sales", "mv_installments", "mv_engagement")
+
+
+def _view_checks(spark, root, view, definition_sql=None):
+    """Run the REAL semantic checks of a tix contract through the plain-SQL stand-in (open-source Spark has no WITH METRICS)."""
+    from lib.contract_checks import semantic_checks
+    contracts = load_contracts(str(root / "contracts"))
+    c = next(x for x in contracts.contracts if x["id"] == f"tix.semantic.{view}")
+    sql = definition_sql or (root / "sql" / "tix" / "metric_views" / f"{view}.sql").read_text()
+    return c, metric_view_executor(spark, sql), semantic_checks(spark, "sem-run", c, metric_view_executor(spark, sql))
+
+
+@pytest.mark.parametrize("view", TIX_VIEWS)
+def test_the_tix_semantic_contracts_pass_on_the_golden_data(lab, view):
+    """Interface, reconcile-to-gold, bounds and freshness all hold. The stand-in proves the formulas and the contract agree with gold; it does
+    NOT prove Databricks accepts WITH METRICS or how it types MEASURE(): that needs a real run (tools/probe_workspace.py, then the Job)."""
+    spark, _, root, _ = lab
+    _, _, rows = _view_checks(spark, root, view)
+    assert rows, "no checks ran: this would pass for the wrong reason"
+    assert not [(r[5], r[6], r[9]) for r in rows if not r[8]], f"{view} has failing checks"
+
+
+def test_the_views_reproduce_the_recorded_business_numbers(lab):
+    """mv_sales and mv_installments give the numbers you recorded from the workspace, not just numbers that agree with gold."""
+    spark, _, root, _ = lab
+    _, ex, _ = _view_checks(spark, root, "mv_sales")
+    r = ex({"dims": [], "measures": ["fee_revenue", "owned_inventory_profit", "total_earnings", "transfers"]}).first()
+    assert (str(r.fee_revenue), str(r.owned_inventory_profit), str(r.total_earnings), r.transfers) == ("26846.06", "3112.75", "29958.81", 2319)
+    _, ex, _ = _view_checks(spark, root, "mv_installments")
+    r = ex({"dims": [], "measures": ["closed_ever", "closed_now", "plan_orders"]}).first()
+    assert (r.closed_ever, r.closed_now, r.plan_orders) == (620, 619, 300)
+
+
+def test_a_wrong_view_formula_is_caught_by_its_contract(lab):
+    """Break it on purpose: define total_earnings as fees only (the classic mistake). The contract must notice; otherwise the tests above prove nothing."""
+    spark, _, root, _ = lab
+    good = (root / "sql" / "tix" / "metric_views" / "mv_sales.sql").read_text()
+    bad = good.replace("expr: SUM(source.fee_total + source.owned_inventory_profit)", "expr: SUM(source.fee_total)")
+    assert bad != good
+    _, _, rows = _view_checks(spark, root, "mv_sales", bad)
+    failing = [r[6] for r in rows if not r[8]]
+    assert any("SEM-TIXS" in n for n in failing), f"the wrong formula went unnoticed: {failing}"
+
+
+def test_a_view_that_fans_out_through_its_join_is_caught(lab):
+    """Break it on purpose: join the events on a column that repeats, so each ledger row is counted many times. The totals test must notice."""
+    spark, _, root, _ = lab
+    good = (root / "sql" / "tix" / "metric_views" / "mv_sales.sql").read_text()
+    bad = good.replace("source.event_id = event.event_id", "source.event_category = event.event_category")
+    assert bad != good
+    _, _, rows = _view_checks(spark, root, "mv_sales", bad)
+    assert any(not r[8] and "SEM-TIXS-002" in r[6] for r in rows), "a fanned-out join was not caught by the company-wide totals test"
 
 
 def test_a_failed_tix_gold_audit_never_reaches_published_gold(lab):

@@ -11,8 +11,9 @@ from lakehouse import plan as planner
 from lib.contracts import ContractSet, cprops, layer_of, main_object
 
 BOTH = ["fbl", "tix"]
-# Your recorded baseline: `--product fbl,tix --plan-only` prints 53 numbered lines = 50 plan steps + setup + contracts + report.
-EXPECTED_STEPS = {"fbl": 12, "tix": 38, "fbl,tix": 50}
+# `--product fbl,tix --plan-only` prints 56 numbered lines = 53 plan steps + setup + contracts + report.
+# Update 6 added the three tix semantic steps (mv_sales, mv_installments, mv_engagement): the workspace run you recorded earlier had 50 steps / 53 lines.
+EXPECTED_STEPS = {"fbl": 12, "tix": 41, "fbl,tix": 53}
 
 
 def keys(steps):

@@ -21,7 +21,7 @@ fills a chapter, so this file is written while the details are fresh.
 | tix | fee revenue / owned-inventory profit / total earnings | 26,846.06 / 3,112.75 / 29,958.81 |
 | tix | closed sales ever / now | 620 / 619 |
 | tix | plans closed / open | 107 / 193 |
-| both | `--product fbl,tix --plan-only` | 53 numbered lines (50 steps + setup + contracts + report) `[sandbox-verified]` |
+| both | `--product fbl,tix --plan-only` | 56 numbered lines (53 steps + setup + contracts + report) `[sandbox-verified]`; it was 53 lines / 50 steps before the tix semantic views (Update 6) |
 | both | contracts | 51 (13 source, 13 silver, 11 gold tix + 14 fbl/lahman) |
 
 All fbl and tix numbers above were reproduced independently on local Spark 3.5.1 `[sandbox-verified]` (a tix-only run cannot work: `tix.silver.participant` depends on `fbl.silver.team`, so tix runs together with fbl). They are pinned in `tests/golden/golden.json`.
@@ -37,8 +37,8 @@ is built from your files. `tools/sync_to_volume.py` now refuses to copy from a c
 
 | Thing | Value |
 |---|---|
-| Repo | `xavierharmon/Databricks`, project under `pipeline/`, working branch `platform-v3` |
-| Catalog | `pipeline_mlb_dev` (the bundle's default variable is `mlb_dev`) |
+| Repo | `xavierharmon/Databricks`, project under `pipeline/`, working branch `main` (`platform-v3` is stale: it stops before Update 1) |
+| Catalog | `pipeline_mlb_dev` (the bundle's default variable and dev target use the same name, enforced by `tests/test_repo_consistency.py`) |
 | Runtime root (Volume) | `/Volumes/pipeline_mlb_dev/governance/pipeline` |
 | Schemas | bronze, silver, gold, semantic, governance, ml, plus `*_stage` for write-audit-publish |
 | Runtime reads from | the Volume copy written by `tools/sync_to_volume.py`, **not** from Git. `VERSION.json` says exactly which code ran |
@@ -72,6 +72,13 @@ Conda (`conda create -n lakehouse python=3.11 openjdk=17`), WSL2 Ubuntu, GitHub 
 Serverless compute, Unity Catalog, the Volume above. Pass plain `/Volumes/...` paths everywhere (no `dbfs:` prefix) `[workspace-verified]`.
 
 ---
+
+### 2.4 Probe what the workspace can do `[written, not yet run]`
+Several planned pieces depend on features this project has never run on Free Edition. Run the probe once and send back its output; it decides the semantic layer, security, alerting and catalog-publish designs.
+Add a Job task (or run it as a script task) with parameters: `["--code-dir","/Volumes/pipeline_mlb_dev/governance/pipeline/code","probe","--catalog","pipeline_mlb_dev"]`.
+It creates objects only in `pipeline_mlb_dev.zz_probe` and drops that schema at the end (`--keep` leaves it). It never fails the Job. Lines: `PASS` worked, `FAIL` refused (message says why), `INFO` a fact, `MANUAL` check by hand.
+What it checks: time travel and `RESTORE`; the content fingerprint on Delta; a metric view with `MEASURE()` and its return types; a row filter and a column mask; whether a metric view honours a row filter on its source; whether
+`system.access.table_lineage` and `system.billing.usage` are readable; outbound HTTPS to a few hosts (alert webhooks need it). It cannot check SQL alerts, app user authorization or the Discover page: those are listed as `MANUAL`.
 
 ## 3. Daily operations
 
@@ -198,6 +205,7 @@ In the Job's Tasks view (each change is one *Depends on* edit):
    "--run-id","{{job.run_id}}","--product","fbl,tix"]
   ```
   Add `"--fixture","seed7"` **only if** `generate` uses the default seed 7 and FBL uses the shipped files: the golden numbers are only true for that input. Without it, only the generic checks run.
+  Generic checks: once per run, *run recorded* and *code was tested*; per product, *gold not empty*, *no publish after a failed audit* and **gold from one run** (new). For `fbl,tix` that is 8 lines.
 - **Optional, for staging and prod: add `"--require-tested"` to the `pipeline` task.** It refuses to run code with no passing test run on record for its exact version, which also covers someone running `pipeline` directly.
 - Final shape: `sync_to_volume -> lakehouse_tests -> generate -> check -> deliver -> pipeline -> { tag, train_model, verify }`.
 
@@ -217,7 +225,7 @@ In the Job's Tasks view (each change is one *Depends on* edit):
 1. **Two open risks in publishing** (chapter 5c): `publish()` copies what is in staging *now* rather than what was audited, and copies tables one at a time. Both are strict expected-failure tests today.
 2. **The gate is not enforced for a direct run of `pipeline`** unless `--require-tested` is set, and even then it is a speed bump, not security: anyone who can write `governance.test_runs` can get around it. Real enforcement is permissions.
 3. **Fixture checks apply to fixed input only.** Once incremental load and live data arrive, only the generic checks (and `bounds` / `reconcile` in semantic contracts) stay meaningful.
-4. **No alerting** on Job failure yet (Phase 4), and no tix semantic contracts (so no `semantic_*` checks for tix).
+4. **No alerting** on Job failure yet (Phase 4), (tix now has three semantic contracts, Update 6, so `semantic_*` checks run for tix too; see 10b).
 
 ### 5.5 Tier C: running the pipeline for real inside Databricks `[TODO: design only, nothing here is built or verified]`
 Isolation has to be by **catalog**: schema names (`bronze`, `silver`, `gold`, `gold_stage`, `governance`) are fixed in the contracts and the runner. So a scratch catalog is the safe way.
@@ -326,10 +334,22 @@ Every row in the first table was run for real against the FBL pipeline (`tests/t
 | `--stages gold` against stale silver | Audits pass against old data | Semantic freshness checks; `verify` |
 | Skipped tests | Look like passes | `-ra` lists skips; `--min-passed` |
 
-**The two open risks, and the options** (kept as strict expected-failure tests: they fail loudly the day someone fixes them)
-- *Stage changed between audit and publish.* Options: record a content fingerprint at audit time and have `publish()` compare it (small); or publish from a pinned Delta version of the audited table (medium).
-- *Partial publish.* Cross-table atomicity does not exist, so the options are: write each gold table as a new versioned table and switch a view or pointer in one step (larger design change); or keep copying table by table, record a publish manifest, and rely on Delta `RESTORE` to roll back (small; a drill for chapter 7).
-Neither is fixed because each is a design decision, not a bug.
+**The two former open risks: one closed, one accepted in writing (Update 5, `[sandbox-verified]`, not yet run in the workspace)**
+
+*1. Stage changed between audit and publish: CLOSED.* `build()` now records a fingerprint of each staged gold table when its audit is done (`governance.gold_audit_fingerprint`: row count plus an
+order-independent sum of a 64-bit hash of every row). `publish()` recomputes it for every table it is about to copy and refuses, before copying any, if one differs or has none
+(`StageFailure: refusing to publish: a staged table is not what was audited`). Tested by tampering with a staged table (`test_publish_refuses_a_stage_table_changed_after_its_audit`),
+and the test was shown to fail with the comparison disabled. Why a fingerprint and not a pinned Delta version: it behaves identically on plain Spark and Delta, so the sandbox can prove it, while
+`VERSION AS OF` on Unity Catalog tables is not yet confirmed here (the `probe` tool checks it in your workspace). Limits: it is not cryptographic (it stops accidents and casual edits, not a crafted collision),
+and someone who can write `governance.gold_audit_fingerprint` can forge it, like every other control table.
+
+*2. Partial publish: ACCEPTED, with detection.* Databricks has no multi-table transaction, so a crash between two table copies can leave gold from two runs. We do not try to prevent it. Instead
+`publish()` writes one row per copied table to `governance.gold_publish_log`, and the `verify` check `gold_from_one_run[<product>]` fails when a product's gold tables were last published by different runs
+(or only some were ever logged). Recovery is to **run the Job again**: it rebuilds and republishes every table from silver (`test_a_partial_publish_is_detected_and_healed`). Also note that a
+manual single-entity run (`--entities`) republishes one table by design, so `verify` will report a mix until a full run follows: that is the check working, not a fault.
+The strict expected-failure test `test_publish_is_all_or_nothing` stays as the visible record that this is accepted, not solved.
+*Decision on record (2026-12-01):* accepted because the consumers are a learning project and a re-run heals it. Revisit if gold ever feeds something that must never show a mix: the larger fix is to write
+each gold table as a new versioned table and switch a view in one step.
 
 **Changing a golden number on purpose**
 1. Understand why the result moved. Bump the contract version and write the changelog entry if a rule or transform changed.
@@ -395,10 +415,46 @@ re-baselining the answer key. To experiment, use the commented example in the po
 ## 9. Incremental operations: backfill and replay `[TODO]` (Phase 3)
 Acceptance test to write first: deliver the tix data in N batches; the end state must equal the key numbers above; re-delivering a batch changes nothing.
 ## 10. Catalog publish (domains, pages, products) `[TODO]` (Phase 5)
-Order: `tags-apply` first (works on Free Edition), then a single domain with `--dry-run`, then pages, then products. Never run `publish` against a workspace
-you have not read the dry run for.
+What goes where (corrected in Update 10): `publish` sends **domains and pages only** (Beta REST API). Data products are never sent: they reach Databricks as `data_product` tags on tables (the `tag` task) and as rendered docs (`render`). `publish` has no single-domain option; to try one, point `--catalog-dir` at a reduced copy (one domain, its pages, an empty `products/`) and read the dry run first. Never run `publish --apply` against a workspace you have not read the dry run for.
+No API needed: `py tools\catalog_tool.py bulk-export` writes `docs/import/` (a sheet for creating the domains in the UI, one term file per domain, and the Genie Code prompts for Bulk import pages). Databricks has no file import for domains, and Bulk import pages is a Genie Code chat that proposes text, so compare before confirming. The whole workspace checklist, including domains and glossary, is `docs/WORKSPACE_TEST_PLAN.md`; the one-off Job for it is `deploy/workspace_test.job.yml`.
 
 ---
+
+## 10b. Governance for the runner's tables (fbl, tix) and the tix semantic layer `[sandbox-verified: statement building; not run in the workspace]`
+`sql/governance/*.sql` only ever covered the old Lahman tables. `governance` (in `run_tool.py`) does the same job for `gold.fbl_*` and `gold.tix_*` straight from the contracts.
+Add it as a Job task AFTER the pipeline task. Dry run first (default, prints SQL):
+```
+["--code-dir","/Volumes/pipeline_mlb_dev/governance/pipeline/code","governance","--catalog","pipeline_mlb_dev",
+ "--pipeline-root","/Volumes/pipeline_mlb_dev/governance/pipeline","--product","fbl,tix"]
+```
+Add `--apply` to write comments. Add `--certify --run-id {{job.run_id}}` to also set the certified tag: it refuses unless that run has verification rows and all passed.
+Run the `probe` tool first: it checks that comments survive a publish-style overwrite and that the certification tag syntax is accepted. Until then this is designed, not proven here.
+**Who writes what (Update 9).** `tag` (`catalog_tool.py tags-apply`) writes TAGS only. `governance` is the only writer of table and column comments, from the contracts. Metric views carry their own comments inside their YAML. This replaced a state where both tasks wrote the table comment and the last one to finish won.
+
+**In the `tix-platform` Job (`resources/tix_platform.job.yml`).**
+- `governance` (`--apply`, no `--certify`) runs after `tag`. Tags and comments are then never changed at the same moment on one table, and the contract wording is what is left.
+- There is NO `certify` task yet, on purpose. When it is added it must depend on **both `verify` and `governance`**: the gate opens when every verification row written so far passed, so a certify that does not wait for `verify` can open on a half-written verification. A closed gate prints `CLOSED` and the task still ends green (exit 0).
+- OPEN ITEM: `verify` has no `--fixture` while `generate` uses non-default settings, so `verify` may compare against the wrong reference. Not decided yet.
+- First time: run `governance` WITHOUT `--apply` (dry run) from a one-off task, read the printed SQL, then rely on the Job's `--apply`.
+- Column descriptions come from the contracts. For tix gold they are written in `tools/tix_gold_descriptions.py` (the contracts are generated; edit that file, run `python tools/build_tix_contracts.py`). `tests/test_descriptions.py` fails if a gold column or a metric-view field loses its description.
+
+**Readiness report (Update 9): `run_tool.py readiness`. It never fails a task.**
+```
+["--code-dir","/Volumes/pipeline_mlb_dev/governance/pipeline/code","readiness","--pipeline-root","/Volumes/pipeline_mlb_dev/governance/pipeline"]
+```
+Add `"--catalog","pipeline_mlb_dev","--live"` to also read Unity Catalog's information_schema (what is actually there). Each line starts with OK, GAP, UNKNOWN or INFO; the last lines are `READINESS ok=.. gap=.. unknown=.. info=..`, then `TO CLOSE` (each gap with its fix) and `ONLY YOUR WORKSPACE CAN ANSWER`. The Job file is not on the Volume, so run it from a repo checkout (`PYTHONPATH=src python run_tool.py --code-dir . readiness --pipeline-root .`) to include the Job checks. The `--live` part has not been run in a real workspace.
+
+**Workspace test steps for what is not verified.** Do them in order; each says what a pass and a fail mean.
+1. Sync Update 9 (the `sync_to_volume` task, or `py tools\sync_to_volume.py`), then put the new `governance` task in the live Job (bind the bundle, or add it by hand with the parameters in the YAML).
+2. Probe. A one-off Job with one task: `run_tool.py --code-dir <.../code> probe --catalog pipeline_mlb_dev`. Read these lines: `metric_view_with_measure` (PASS: `WITH METRICS` and `MEASURE()` work), `comments_survive_a_publish_style_overwrite` (PASS: publish keeps comments; FAIL: they are dropped, so governance must run after every publish, which the Job order already does), `certification_tag_syntax` (PASS: the certify SQL is accepted).
+3. Run the whole `tix-platform` Job. Read the `tag` output (`applied N statements, M skipped`) and the `governance` output (same shape). A skipped line names the statement and the reason.
+4. Readiness against the real catalog: one-off task `readiness --pipeline-root ... --catalog pipeline_mlb_dev --live`. Expect OK on tables, comments, column comments and the data_product tag. A GAP on view columns after a good run means metric-view YAML comments do not show in information_schema; send the line.
+5. Do comments survive the real publish? Make a one-off Job whose single task is a copy of the `pipeline` task (same parameters). Run it, then run the readiness task from step 4 BEFORE running `governance` again. OK = survived; GAP on comments = publish drops them (governance restores them on the next Job run).
+6. Certification dry run: a one-off task `governance --catalog pipeline_mlb_dev --pipeline-root ... --product fbl,tix --certify --run-id <the run id of a finished Job run>` WITHOUT `--apply`. It prints `certification gate: open` or `CLOSED: <why>`, then the SET TAG statements. Only if step 2 passed `certification_tag_syntax` and the gate is open, repeat with `--apply`, then re-run readiness `--live` (the `certified` line counts the tagged tables).
+7. The product itself, by hand: open Discover and the Domains page, then Genie One (`<workspace>/one`); ask a question about a tix or fbl metric, open "Thinking steps" and look for a Snippet. Whether Free Edition offers Domains, Pages and Ontology is not confirmed until you look.
+
+Tix semantic layer: three metric views in `sql/tix/metric_views/` (`mv_sales`, `mv_installments`, `mv_engagement`), each with a semantic contract under `contracts/tix/semantic/`.
+Contracts hold reconcile/bounds checks only. The seed-7 business numbers are pinned in `verify --fixture seed7`, not in the contracts, so live data will not break them.
 
 ## 11. Troubleshooting (environment lessons)
 
@@ -424,6 +480,11 @@ you have not read the dry run for.
 | `ImportError: cannot import name 'bronze'` (or silver, semantic, report) | A stage file is missing from `lakehouse/stages/` or from `lakehouse.zip`. Restore it from git history (`git show <commit>:pipeline/lakehouse/stages/bronze.py`) |
 | `cannot import name 'test_log' from 'lib' (/Volumes/.../src/lib/__init__.py)` | The Volume's synced `src/lib` is stale and was shadowing the zip. `tests/conftest.py` now uses only the zip in the Volume; also confirm `deploy/sync.yml` still has the `src` entry so the folder refreshes |
 | The Volume's `lakehouse.zip` lacks something you know is in `main` | The sync task is reading another branch or an un-pulled Git folder. Open the sync task and check *Source > Branch* |
+| `--require-tested: no VERSION.json` although `VERSION.json` exists and `setup` printed a code stamp | `code_version()` read the wrong key (`fingerprint`; the sync writes `content_fingerprint`). Fixed in Update 4; `tests/test_version_stamp.py` now runs the real sync to keep both sides in step |
+| `governance.test_runs.code_version` is empty on a row | The row was written by the tests task before Update 4 (same wrong key). It never matches a real version; run the tests task again after the sync |
+| pytest prints more skips than `test_runs.skipped` records | Collection-time skips were not counted; fixed in Update 4 (`tools/run_tests.py`) |
+| `StageFailure: refusing to publish: a staged table is not what was audited` | A `gold_stage` table changed after its audit (or has no fingerprint for this run id). Working as designed. Find who wrote to `gold_stage`, then run the gold steps again so the table is rebuilt and re-audited |
+| `verify` fails `gold_from_one_run[...]` | Gold tables were last published by different runs: a crash part-way through `gold-publish`, or a manual `--entities` run. Run the whole Job again; the next full publish heals it. `SELECT * FROM governance.gold_publish_log ORDER BY published_at DESC` shows which run published each table |
 | Run fails at setup with `policy error` | `policy/dq_actions.yml` failed validation: the message names the rule and the problem. Fix and re-sync |
 | An override seems ignored | Was the task started with `--env`? Check `governance.dq_action_overrides` for `expired_ignored`; check the env list in the override |
 | `sync` STOPPED, lint errors | Nothing was copied by design. Fix the named contract or policy error |
@@ -432,5 +493,7 @@ you have not read the dry run for.
 ## 12. Open items register
 Not verified in the workspace: `CREATE VIEW ... WITH METRICS`, real `MEASURE()` return types, Volume bundle reads, `tags-apply`, domain/page publish,
 the app inside a workspace, the new governance tables and policy layer on a real pipeline run, ODCS validation with an official tool.
-Known gaps: no tix semantic contracts yet; corrections/voids not modelled; whole-file reads each run (incremental load is the fix); two open publish risks (5c).
-Not yet run in the workspace: the `verify` task, `--require-tested`, `v_check_results`, and `test_runs` on a real Job run.
+Known gaps: the tix semantic views are tested only through a plain-SQL stand-in locally (real `WITH METRICS` unverified); the `tix-platform` Job is now exported to `resources/tix_platform.job.yml` (Update 7) but NOT yet bound to the live job (see its header: bind before the first deploy, or you get a second job); no governance task is in that Job yet; staging/prod catalog names in `databricks.yml` are guesses; corrections/voids not modelled; whole-file reads each run (incremental load is the fix); two open publish risks (5c).
+Verified in the workspace 2026-11-30: the tests task (13 passed, 19 skipped, row recorded in `governance.test_runs`) and the pipeline task's `setup` step and its `--require-tested` guard firing (it failed on a real bug, fixed in Update 4: wrong `VERSION.json` key).
+Not yet run in the workspace: a pipeline run past `tested`, the `verify` task, `v_check_results`, the audit fingerprint and publish log (Update 5), and the `probe` tool.
+Two publish risks: one closed (audit fingerprint), one accepted in writing with detection (5c).

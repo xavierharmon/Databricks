@@ -45,94 +45,95 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: transaction id
+    description: Transfer id. Primary key. One row per ownership transfer of a ticket.
     primaryKey: true
     primaryKeyPosition: 1
   - name: ticket_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: ticket id
+    description: The ticket that changed hands. A ticket appears once per transfer, so many times over its life.
   - name: event_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: event id
+    description: Event the ticket is for.
   - name: event_category
     logicalType: string
     physicalType: STRING
     required: true
-    description: event category
+    description: sport or concert, copied from the event.
   - name: sale_type
     logicalType: string
     physicalType: STRING
     required: true
-    description: sale type
+    description: primary, resale, buyback or company_resale. See the glossary page 'Sale type'.
   - name: seller_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: seller id
+    description: 'Who sold: PRIMARY (box office inventory), COMPANY, or a customer id.'
   - name: buyer_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: buyer id
+    description: 'Who bought: COMPANY or a customer id.'
   - name: expected_seller_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: expected seller id
+    description: The previous transfer's buyer, or PRIMARY for a ticket's first sale. Equals seller_id while the ownership
+      chain is intact; the audit compares the two.
   - name: sale_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: sale ts
+    description: When the transfer happened, UTC.
   - name: price
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: price
+    description: Ticket price for this transfer, before fees.
   - name: buyer_fee
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: buyer fee
+    description: Fee charged to the buyer.
   - name: seller_fee
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: seller fee
+    description: Fee charged to the seller.
   - name: total_paid
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: total paid
+    description: 'What the buyer paid: price plus buyer fee.'
   - name: seller_payout
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: seller payout
+    description: 'What the seller receives: price minus seller fee.'
   - name: fee_total
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: fee total
+    description: 'Buyer fee plus seller fee: the fee revenue earned on this transfer.'
   - name: cost_basis
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: cost basis
+    description: Price of the most recent earlier buyback of the same ticket; 0 when there was none.
   - name: owned_inventory_profit
     logicalType: number
     physicalType: DECIMAL(12,2)
     required: true
-    description: owned inventory profit
+    description: 'Profit on a company resale: price minus cost basis. 0 for every other sale type.'
   - name: order_id
     logicalType: string
     physicalType: STRING
     required: true
-    description: order id
+    description: Order the transfer belongs to; 'none' for buybacks.
   quality:
   - name: FTR-001
     type: custom

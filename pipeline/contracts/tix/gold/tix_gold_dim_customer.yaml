@@ -38,39 +38,40 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: customer id
+    description: 'Customer record id. Primary key. One person can have several records: see customer_person for the person
+      behind each.'
     primaryKey: true
     primaryKeyPosition: 1
   - name: first_name
     logicalType: string
     physicalType: STRING
     required: true
-    description: first name
+    description: First name on the customer record. Personal data.
   - name: last_name
     logicalType: string
     physicalType: STRING
     required: true
-    description: last name
+    description: Last name on the customer record. Personal data.
   - name: email_hash
     logicalType: string
     physicalType: STRING
     required: true
-    description: email hash
+    description: Hash of the email address, never the address. Records sharing an email hash are treated as one person.
   - name: phone_hash
     logicalType: string
     physicalType: STRING
     required: true
-    description: phone hash
+    description: Hash of the phone number. Records sharing a phone hash and a postal code are treated as one person.
   - name: postal_code
     logicalType: string
     physicalType: STRING
     required: true
-    description: postal code
+    description: Postal code on the record. Used together with the phone hash to match records to one person.
   - name: created_ts
     logicalType: timestamp
     physicalType: TIMESTAMP
     required: true
-    description: created ts
+    description: When the customer record was created, UTC.
   quality:
   - name: DCU-001
     type: custom

@@ -5,8 +5,9 @@ Read it as a map of what the write-audit-publish (WAP) audits can and cannot see
   BLOCKED      the audits see it: the gold step fails, gold-publish is skipped, published gold is untouched.
   UNDETECTED   the audits cannot see it (the data is wrong, but wrong in a way no audit describes). It PUBLISHES. Only the golden
                fingerprints (tests/golden/golden.json, tools/verify_run.py) notice, and only on fixed input.
-  OPEN RISK    a known weakness nothing closes yet. These tests are strict expected failures (xfail): they stay visible, and they will
-               fail loudly the day someone fixes the weakness, so the marker gets removed on purpose.
+  CLOSED       was an open risk, now prevented (publish refuses a staged table that changed after its audit). A normal passing test.
+  ACCEPTED     a weakness Databricks cannot remove (no multi-table transaction), written down in docs/RUNBOOK.md 5c. The strict expected failure
+               (xfail) stays visible, and a second test proves the damage is DETECTED (governance.gold_publish_log + verify's gold_from_one_run).
 These tests drop the pipeline schemas, so they run on a local Spark session only.
 """
 import argparse
@@ -144,28 +145,39 @@ def test_corrupt_silver_gives_consistent_but_wrong_gold(lab):
 
 
 # ---- OPEN RISKS: known weaknesses, kept visible --------------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, reason="OPEN RISK: publish() copies whatever is in gold_stage NOW, not what was audited (time-of-check to time-of-use)")
 def test_publish_refuses_a_stage_table_changed_after_its_audit(lab):
+    """CLOSED: publish() compares each staged table with the fingerprint recorded at audit time, so tampered content cannot ship."""
     lab.run("--steps", "gold:dim_team")                                                       # build + audit, no publish
     lab.spark.sql("INSERT INTO gold_stage.fbl_dim_team SELECT 'T99','Tampered','Nowhere','North',2000,'Park',1.0,'None'")
+    before = lab.snapshot()
     try:
-        with pytest.raises(StageFailure):
+        with pytest.raises(StageFailure, match="not what was audited"):
             gold.publish(lab.ctx_for(f"lab{lab.n}"))
+        assert lab.snapshot() == before, "published gold must be untouched by a refused publish"
     finally:
         lab.restore("dim_team")
 
 
-@pytest.mark.xfail(strict=True, reason="OPEN RISK: publish() copies tables one by one, so a crash part-way leaves gold from two different runs")
-def test_publish_is_all_or_nothing(lab, monkeypatch):
+def test_publish_refuses_a_stage_table_with_no_audit_fingerprint(lab):
+    """A staged table that was never audited under this run id cannot be published, even though a gold audit exists for the run."""
+    lab.run("--steps", "gold:dim_team")
+    from lib import publish_guard as PG
+    problems = PG.changed_since_audit(lab.spark, "a-run-that-never-audited", ["gold_stage.fbl_dim_team"])
+    assert problems and "no audit fingerprint" in problems[0]
+    lab.restore("dim_team")
+
+
+def _crash_while_publishing(lab, monkeypatch):
+    """Stage NEW content for three gold tables, then make the SECOND table's write fail: the first is already new, the others still old."""
     from pyspark.sql.readwriter import DataFrameWriter
-    d = lab.tmp / "partial"
+    d = lab.tmp / f"partial{lab.n}"
     shutil.copytree(lab.root / "transforms", d)
     for entity, new in (("dim_team", "SELECT team_id, team_name, city, league, founded_year, home_park, payroll_cap_musd, 'NEWVALUE' AS mascot FROM ({s})"),
                         ("dim_player", "SELECT player_id, first_name, last_name, full_name, birth_date, bats, throws, team_id, position, height_in + 1 AS height_in, weight_lb, nickname FROM ({s})")):
         f = d / "gold" / f"{entity}.sql"
         f.write_text(new.format(s=f.read_text().strip().rstrip(";")))
     lab.run("--steps", "gold:dim_team,gold:dim_player,gold:fact_batting", "--transforms-dir", str(d))   # new content audited and staged
-    before, original, calls = lab.snapshot(), DataFrameWriter.saveAsTable, {"n": 0}
+    original, calls = DataFrameWriter.saveAsTable, {"n": 0}
 
     def crash_on_second(self, name, *a, **k):
         if str(name).startswith("gold.fbl_"):
@@ -175,12 +187,37 @@ def test_publish_is_all_or_nothing(lab, monkeypatch):
         return original(self, name, *a, **k)
 
     monkeypatch.setattr(DataFrameWriter, "saveAsTable", crash_on_second)
+    with pytest.raises(RuntimeError):
+        gold.publish(lab.ctx_for(f"lab{lab.n}"))
+    monkeypatch.undo()
+
+
+# ---- ACCEPTED RISK: cannot be prevented on Databricks, so it is written down and detected ---------------------------------------
+@pytest.mark.xfail(strict=True, reason="ACCEPTED RISK (RUNBOOK 5c): publish() copies tables one by one, so a crash part-way leaves gold from two runs. Detected, not prevented")
+def test_publish_is_all_or_nothing(lab, monkeypatch):
+    before = lab.snapshot()
     try:
-        with pytest.raises(RuntimeError):
-            gold.publish(lab.ctx_for(f"lab{lab.n}"))
+        _crash_while_publishing(lab, monkeypatch)
         after = lab.snapshot()
         changed = [t for t in TABLES if after["gold_sums"][t] != before["gold_sums"][t]]
         assert changed in ([], TABLES), f"gold is now a mix of two runs: only {changed} changed"
     finally:
         monkeypatch.undo()
         lab.restore("dim_team", "dim_player", "fact_batting")
+
+
+def test_a_partial_publish_is_detected_and_healed(lab, monkeypatch):
+    """The mitigation for the accepted risk: after a crash part-way, the publish log shows a mix; one full gold run heals it."""
+    from lib import publish_guard as PG
+    physical = [f"gold.{t}" for t in TABLES]
+    assert lab.run("--stages", "gold")[0] == 0                                                 # a normal full gold run publishes every table together
+    assert not PG.mixed_runs(lab.spark, physical)[2], "precondition: a full run publishes every table from one run"
+    try:
+        _crash_while_publishing(lab, monkeypatch)
+        ids, unlogged, mixed = PG.mixed_runs(lab.spark, physical)
+        assert mixed, f"the crash left gold from two runs but nothing noticed it: {ids}"
+    finally:
+        monkeypatch.undo()
+        lab.restore("dim_team", "dim_player", "fact_batting")
+    assert lab.run("--stages", "gold")[0] == 0                                                 # healing = one full gold run, as the Job does (restore() republishes per table, so it cannot heal)
+    assert not PG.mixed_runs(lab.spark, physical)[2], "a full gold run should heal the mix"

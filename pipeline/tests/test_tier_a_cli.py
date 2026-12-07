@@ -10,7 +10,7 @@ import subprocess
 import sys
 import pytest
 
-EXPECTED_PLAN_LINES = 53          # your recorded number for --product fbl,tix
+EXPECTED_PLAN_LINES = 56          # 53 plan steps + setup + contracts + report for --product fbl,tix (was 53 before the tix semantic steps, Update 6)
 NUMBERED = re.compile(r"^\s*\d+[\.\)]?\s")
 
 

@@ -7,6 +7,7 @@
   "fbl|source": 3,
   "lahman|semantic": 3,
   "tix|gold": 11,
+  "tix|semantic": 3,
   "tix|silver": 13,
   "tix|source": 13
  },

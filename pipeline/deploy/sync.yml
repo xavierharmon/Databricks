@@ -29,7 +29,7 @@ sync:
     src: transforms/audits
     dst: transforms/audits
   - name: metric view definitions
-    src: [sql/metric_views, sql/fbl/metric_views]
+    src: [sql/metric_views, sql/fbl/metric_views, sql/tix/metric_views]
     dst: definitions
     flatten: true            # the runner reads one flat folder, matching files by name
     kind: definitions

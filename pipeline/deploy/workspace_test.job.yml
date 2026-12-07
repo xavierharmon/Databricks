@@ -1,0 +1,136 @@
+# ONE-OFF Job for testing everything that is not yet verified, in a single run. Create it by hand in Databricks (Jobs > Create job > Edit as YAML, paste the
+# part under `resources:`) or run it from a scratch bundle. It is NOT in resources/ on purpose: `bundle deploy` includes resources/*.yml and would turn this
+# throwaway into a permanent Job. Read docs/WORKSPACE_TEST_PLAN.md first: it says when to run this and how to read every task's output.
+#
+# Safe by design: nothing here uses --apply. The only writes are the probe's own scratch schema (zz_probe, dropped at the end) and a normal re-run of the
+# `pipeline` step (the same gold rewrite the main Job does; it is the point of the survive-the-publish test).
+# Run it with  verify_run_id = the run id of a finished tix-platform Job run (the number in that run's URL). Leave it blank to see the gate say CLOSED.
+resources:
+  jobs:
+    tix_platform_workspace_test:
+      name: tix-platform-workspace-test
+      tasks:
+        - task_key: probe
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - probe
+              - --catalog
+              - pipeline_mlb_dev
+          environment_key: Default
+        - task_key: readiness_static
+          depends_on:
+            - task_key: probe
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - readiness
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+          environment_key: Default
+        - task_key: readiness_live_before
+          depends_on:
+            - task_key: readiness_static
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - readiness
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --catalog
+              - pipeline_mlb_dev
+              - --live
+          environment_key: Default
+        - task_key: pipeline_rerun
+          depends_on:
+            - task_key: readiness_live_before
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_pipeline.py
+            parameters:
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --data-root
+              - /Volumes/pipeline_mlb_dev/bronze/landing
+              - --run-id
+              - "{{job.run_id}}"
+              - --contracts-dir
+              - "{{job.parameters.contracts_dir}}"
+              - --steps
+              - "{{job.parameters.steps}}"
+              - --stages
+              - "{{job.parameters.stages}}"
+              - --entities
+              - "{{job.parameters.entities}}"
+              - --plan-only
+              - "{{job.parameters.plan_only}}"
+              - --fail-on-rejects
+              - "{{job.parameters.fail_on_rejects}}"
+              - --product
+              - "{{job.parameters.product}}"
+          environment_key: Default
+        - task_key: readiness_live_after_publish
+          depends_on:
+            - task_key: pipeline_rerun
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - readiness
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --catalog
+              - pipeline_mlb_dev
+              - --live
+          environment_key: Default
+        - task_key: certify_dry_run
+          depends_on:
+            - task_key: readiness_live_after_publish
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - governance
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --certify
+              - --run-id
+              - "{{job.parameters.verify_run_id}}"
+          environment_key: Default
+      queue:
+        enabled: true
+      parameters:
+        - name: verify_run_id
+          default: ""
+        - name: contracts_dir
+          default: /Volumes/pipeline_mlb_dev/governance/pipeline/contracts
+        - name: entities
+          default: all
+        - name: fail_on_rejects
+          default: "false"
+        - name: plan_only
+          default: "false"
+        - name: product
+          default: all
+        - name: stages
+          default: all
+        - name: steps
+          default: all
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+      performance_target: PERFORMANCE_OPTIMIZED
