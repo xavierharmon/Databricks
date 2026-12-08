@@ -2,8 +2,18 @@
 # This is the script-runner Job the project actually runs. Until this file existed it lived ONLY in Databricks.
 #
 # COMMENT OWNERSHIP (Update 9): `tag` writes TAGS only. `governance` writes every table and column comment, from the contracts, and runs after `tag`.
-#   OPEN ITEMS in this file: (1) `verify` has no --fixture while `generate` uses non-default settings, so verify may compare against the wrong reference;
-#   (2) there is no `certify` task yet (it must depend on `verify` and `governance`, and a closed gate still exits 0). See docs/RUNBOOK.md 10b.
+# CERTIFICATION (Update 14): the `certify` task runs last. It needs `verify` (its evidence), `governance` and `tag`, certifies with THIS run's id, and FAILS (exit 1)
+#   when the gate is closed, so a run that certified nothing is red. It must run after every pipeline run because the metric views are re-created
+#   (CREATE OR REPLACE VIEW) and lose their tags and certification each time. It also re-applies the comments, which is harmless (idempotent).
+# VERIFY FIXTURE (decided in Update 14): `verify` deliberately has no --fixture. tests/golden/golden.json pins the DEFAULT seed-7 generator, and `generate`
+#   below uses other settings (strong signal, more orders, other intervals), so the golden numbers would fail for good reasons. Without --fixture verify runs
+#   its 8 generic checks only. tests/test_verify_fixture_matches_generate.py fails if someone adds --fixture while generate is not the golden input.
+# READINESS REPORT (Update 16): the `readiness` task runs last, with run_if ALL_DONE, so it reports even when an earlier task failed. It only READS
+#   (information_schema) and always exits 0, so it can never turn the Job red; read its output for GAP lines. Because it runs after `tag` and `certify`,
+#   it shows the state this run LEFT. Drift that happens between runs (someone runs only `pipeline`, so the metric views lose tags) is seen at the next run.
+# CERTIFICATION GATE (Update 16): `certify` now also needs this run to be the latest publisher of every gold table in governance.gold_publish_log.
+# FAILURE ALERTS (Update 16): email_notifications.on_failure at Job level. Whether Free Edition sends them is NOT verified (docs.databricks.com/aws/en/jobs/notifications
+#   is silent on Free Edition); the docs also say job-level notifications are not sent for failed tasks that are retried, and no task here has retries.
 #
 # READ BEFORE `bundle deploy`:
 #   * Deploying this file does NOT update your existing hand-made job. Without a bind, the bundle creates a SECOND job
@@ -195,8 +205,51 @@ resources:
               - --product
               - fbl,tix
           environment_key: Default
+        - task_key: certify
+          depends_on:
+            - task_key: tag
+            - task_key: governance
+            - task_key: verify
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - governance
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --certify
+              - --run-id
+              - "{{job.run_id}}"
+              - --apply
+          environment_key: Default
+        - task_key: readiness
+          depends_on:
+            - task_key: certify
+          run_if: ALL_DONE
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - readiness
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --catalog
+              - pipeline_mlb_dev
+              - --live
+          environment_key: Default
       queue:
         enabled: true
+      email_notifications:
+        on_failure:
+          - xharmon014@gmail.com
       parameters:
         - name: contracts_dir
           default: /Volumes/pipeline_mlb_dev/governance/pipeline/contracts

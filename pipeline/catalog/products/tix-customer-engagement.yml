@@ -2,7 +2,7 @@ apiVersion: v1.0.0
 kind: DataProduct
 id: tix-customer-engagement
 name: Customer Engagement
-version: 0.1.0
+version: 0.2.0
 status: draft
 domain: customer
 description:
@@ -21,6 +21,14 @@ artifacts:
     description: Customer affinity to event tags.
     versions:
       - {version: 0.1.0, status: draft, out: [{contractId: tix.gold.customer_tag_affinity, version: 1.0.0}]}
+  - name: customer_identity
+    description: Customer records, which person each record belongs to, and which person was behind each web session.
+    versions:
+      - {version: 0.1.0, status: draft, out: [{contractId: tix.gold.dim_customer, version: 1.0.0}, {contractId: tix.gold.customer_person, version: 1.0.0}, {contractId: tix.gold.fact_session_identity, version: 1.0.0}]}
+  - name: events_reference
+    description: The event dimension with its venue, shared by engagement and sales questions.
+    versions:
+      - {version: 0.1.0, status: draft, out: [{contractId: tix.gold.dim_event, version: 1.0.0}]}
   - name: engagement_metrics
     description: Governed engagement metrics.
     versions:

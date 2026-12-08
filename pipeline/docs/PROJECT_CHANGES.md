@@ -19,6 +19,156 @@ At the start of each working session attach your latest zip: the update is built
 
 ---
 
+## Update 17: 2026-12-08. Incremental-load harness (drip tool, four one-off Jobs), Delta and lineage lab, Phase 9 of the test plan
+This zip contains Updates 2 to 16 as well. Apply it **instead of** Update 16 (it contains it). Update 16's own steps (Phase 8, N1 to N6) are still yours to run.
+
+### Why
+Two things you asked to learn: how Delta behaves on OUR tables (history, time travel, restore, constraints, MERGE, change data feed, lineage) and what the pipeline does when data keeps arriving. Today every run is a full reload and the live Job delivers all batches at once, so the second question could not be asked. This update adds the delivery side and the measuring side. It deliberately runs nothing in your workspace.
+
+### What changed
+| Area | Change |
+|---|---|
+| `tools/stage_landing.py` | The copy moved into `deliver_batches()` (shared with the drip). Each file is written as `.<name>.tmp`, then renamed to its final name, so a run starting mid-copy never reads a half file (Spark ignores names starting with `.` or `_`). If the rename is refused the file is copied directly and the result says so. `stage` behaves as before; new flag `--no-atomic` for the old behaviour |
+| `tools/drip_landing.py` (new), `run_tool.py`, `tools/build_runner_kit.py` | Tool `drip`: for K in `--first`..`--last` wait `--wait-minutes`, deliver batch K with the same copy logic, write a receipt file under `<dst>/_receipts/` (a NEW file per delivery, so a trigger can watch it even though the snapshot files are replaced in place), append a row to `governance.incremental_test_log` (test id, batch, planned wait, `delivered_at` from the Spark clock, copy seconds, files, replaced, bytes, method). `--init` only creates the receipts folder (`stage --reset` deletes it). Fails before the first wait if a batch is missing. Registered in `run_tool.py`, shipped in `lakehouse.zip` |
+| `tools/probe_workspace.py` | New lines: `delta_describe_history_and_detail`, `delta_timestamp_as_of_and_deep_clone`, `delta_change_data_feed`, `delta_check_and_not_null_constraints`, `volume_file_rename_and_hidden_names` (tests the drip's atomic-copy assumption on a real Volume), `overwrite_publish_history_info` (for the comment mystery), `system.access.column_lineage`; MANUAL lines for the file arrival trigger, replaced files and subfolders, the shortest schedule, the failure e-mail and the Lineage tab |
+| `deploy/incremental_drip.job.yml`, `incremental_pipeline_arrival.job.yml`, `incremental_pipeline_schedule.job.yml`, `incremental_pipeline_full.job.yml` (new) | One-off Jobs, pasted by hand and deleted afterwards (not in `resources/`). Drip: `generate` (default seed 7, 6 batches, into `landing/incr_generated`), `check`, `prepare` (`stage --through 0 --reset` into the REAL `landing/tix`), `init_receipts`, `drip`. Lean pipeline Jobs: the real `pipeline` and `verify` tasks, one with a file arrival trigger on `landing/tix/_receipts/`, one with a 3-minute schedule, both created PAUSED, `max_concurrent_runs` 1, queue on, failure e-mail. Full Job: the lean tasks plus the live `tag`, `governance`, `certify`, `readiness`, no trigger |
+| `docs/DELTA_AND_LINEAGE_LAB.md` (new) | Ten hands-on steps on scratch schema `zz_lab` (gold only read): history of a real publish, two hypotheses for why the probe loses a column comment and the real publish does not (H1 same versus changed schema, H2 different commit operation) with an experiment that separates them, `DEEP CLONE`, time travel, `RESTORE` (and why it is per table, not a rollback of a 14-table publish), constraints versus our rule actions, `MERGE`, change data feed, `mergeSchema` versus `overwriteSchema`, `OPTIMIZE`, `VACUUM ... DRY RUN` (never `RETAIN 0`), lineage UI and system tables against our declared `dependsOn`. All Result cells are empty |
+| `docs/INCREMENTAL_TEST.md` (new) | The questions, what the sandbox proved, the analysis of Auto Loader, silver MERGE, incremental gold and "keep scheduled full reloads" with a decision rule, citing the Databricks pages I read today. Section 3 ("What we measured") is empty until you paste results |
+| `docs/WORKSPACE_TEST_PLAN.md` | New Phase 9: probes T1 to T9 with what the documentation says each should show, the exact run order for variants A, B and the full run, what could exhaust a quota, expected landed row counts per batch (checked against the generator by a test), report queries R1 to R5, results-sheet rows |
+| Tests | `tests/test_drip_landing.py` (16) and `tests/test_incremental_jobs.py` (12): drip versus `stage --through 6` byte for byte, log rows, receipts, atomic copy and its fallback, the four Job files against the live Job, triggers paused, doc claims (row counts, probe names, no `RETAIN 0`, no write to gold) |
+
+Files: **10 added, 6 changed, 0 removed** (the six include this log; `dist/runner_kit` is a build artifact and is not regenerated here).
+
+### What the documentation says that shaped the design (read 2026-12-08)
+A file arrival trigger checks subdirectories recursively and about once a minute; **overwriting a same-name file does not trigger a run**; its cooldown counts from when the previous run completes. So the receipt file is needed (the snapshot CSVs are replaced in place), and an arrival trigger should rarely overlap runs, while a schedule can. Probes T2 and T3 check both on Free Edition.
+
+### What to expect
+- `py -m pytest -m "not spark"`: **156 passed, 8 skipped** here (baseline 128 plus 28 new).
+- Nothing in the live `tix-platform` Job changed. `stage` now writes through temporary names; with a normal Volume the end state is identical.
+- Designed, not proven: the rename on a Volume (probe T7), every trigger and schedule behaviour, queueing, quota use, the new probe lines, timing. The probe code is syntax-checked only: pyspark is not installed in the sandbox.
+- Whoever runs Phase 9 step 1 to 3 overwrites the real landing folder and tables with seed-7 data; run `tix-platform` once afterwards.
+
+### Verified where
+Sandbox only: 28 new tests, each broken on purpose. Mutations that were caught: copy straight to the final name; receipt written before the data; log insert removed; wait removed; receipt placed inside an entity folder; off-by-one batch range; cumulative delivery instead of one batch; an extra generator option; an unpaused trigger; a drifted pipeline argument; the trigger watching another folder; parallel runs allowed; a wrong tool name; a wrong row count in the plan; a probe name that does not exist; `RETAIN 0` in the lab. Workspace: nothing yet.
+
+---
+
+## Update 16: 2026-12-08. A stricter certification gate, a `readiness` task and failure e-mail in the Job, and a one-off red-gate test
+This zip contains Updates 2 to 15 as well. Apply it instead of Update 15.
+
+### Why
+Four loose ends from the workspace sessions: (1) `certify` and the closed-gate failure were only proven in the sandbox, and the live Job may not have the task; (2) nobody is told when the Job fails; (3) drift (metric views losing tags) is only seen if someone runs `readiness` by hand; (4) the certification gate checked that a run had passing verification rows, not that it was the run that last published gold (your own publish log showed such a case).
+
+### What changed
+| Area | Change |
+|---|---|
+| `tools/governance_sql.py` | `certification_gate` takes the gold table list and also requires that the run is the LATEST publisher of every gold table in `governance.gold_publish_log`. Closed (with a reason naming the tables) when a table was re-published by another run, was never logged, or the log is unreadable or empty. Only the latest row per table counts. `main` passes the 14 gold tables. Calling the gate without a list still skips this check, so older callers work |
+| `resources/tix_platform.job.yml` | New last task `readiness` (`readiness --live`, depends on `certify`, `run_if: ALL_DONE`, so it also runs when an earlier task failed; it only reads and always exits 0). `email_notifications.on_failure` at Job level (your address, already in the file's workspace paths). Header comments explain both |
+| `tests/test_governance_sql.py` | 3 new tests: the gate against a fake publish log (latest wins, old publications ignored, never logged, unreadable, empty, text comparison of run ids); `main` fails the task with `CERTIFICATION NOT APPLIED` when a later run published; the red-gate Job file. `FakeSpark` now serves the verification table and the publish log separately |
+| `tests/test_ontology_readiness.py` | 3 new tests: the Job's `readiness` task (after `certify`, `ALL_DONE`, `--live`, catalog, no `--strict`, nothing waits on it); its arguments parse and the report returns 0; the Job has an `on_failure` address |
+| `deploy/red_gate_test.job.yml` (new) | One-off Job `tix-platform-red-gate-test`: `certify_red` (governance `--certify --apply` with a `test_run_id` parameter that defaults to an id that cannot exist) and `readiness_after_red` (`ALL_DONE`). Kept out of `resources/` like `workspace_test.job.yml` |
+| `docs/WORKSPACE_TEST_PLAN.md` | New Phase 8 (tests N1 to N6): the exact blocks to paste into the live Job, the red-gate procedure, the SQL to find the run ids, the expected messages, and rows in the results sheet |
+
+Files: **1 added, 6 changed, 0 removed** (the six include this log). Not changed: the pipeline, contracts, `tag`, `verify`, the catalog, the other tools.
+
+### The trade-off of the tighter gate
+A manual `governance --certify` with an older run id is now refused: its verification no longer describes what is in gold. Inside one `tix-platform` run the gate should open, because `certify` runs in the same run that published. It closes when another run (the workspace-test Job, a manual re-run) published gold in between. Because `queue.enabled` is on and Databricks defaults to one concurrent run, two `tix-platform` runs should not overlap (not verified: I did not set `max_concurrent_runs`).
+
+### What to expect after applying
+- `py -m pytest -m "not spark"`: **128 passed** in the sandbox (122 before; 8 skipped there for lack of pyspark).
+- In the Job: `certify` prints `... is the latest publisher of all 14 gold tables`; `readiness` prints its `READINESS ok= gap= unknown=` report; a failed run sends an e-mail (only if Free Edition supports it).
+
+### Verified, and where
+- Sandbox: the new gate tests pass; six deliberate breaks of the gate (ignore the other publisher, oldest instead of latest, never-logged ignored, `main` drops the table list, unreadable log opens, run ids compared as non-text) are each caught by a failing test; six breaks of the Job YAML (no `run_if`, wrong dependency, no `--live`, `--strict` added, no e-mail block, wrong catalog) and three of the red-gate file (default id a real one, `ALL_SUCCESS`, no `--apply`) are each caught.
+- Documentation read: the run-if page lists the six conditions (all succeeded, at least one succeeded, none failed, all done, at least one failed, all failed); the notifications page says job-level notifications are not sent for failed tasks that are retried (no task here retries) and does not mention Free Edition. The Free Edition limits page lists a limit of 5 concurrent job tasks per account and does not mention notifications or schedules. The YAML names `email_notifications`, `on_failure` and `run_if: ALL_DONE` come from the Jobs API and bundle schema as I know them and from the repo's own earlier commented `email_notifications` block, NOT from the pages I read (they show only the UI).
+- NOT verified in your workspace (Phase 8 checks them): that Free Edition accepts and sends the e-mail; that `run_if: ALL_DONE` runs `readiness` after a red `certify`; that the new gate opens in a normal run and refuses an older run id against the real `gold_publish_log`.
+
+## Update 15: 2026-12-08. The six orphan gold tables are assigned to data products
+This zip contains Updates 2 to 14 as well. Apply it instead of Update 14.
+
+### Why
+The first live readiness run found six gold tables that belong to no data product, so no code ever gave them a `data_product` tag or a domain. You approved the assignment I proposed: the four customer, identity and event tables go to `tix-customer-engagement`, and the two model feature tables go to a new ML product.
+
+### What changed
+| Area | Change |
+|---|---|
+| `catalog/products/tix-customer-engagement.yml` | Version 0.1.0 to 0.2.0. Two new artifacts: `customer_identity` (`tix.gold.dim_customer`, `tix.gold.customer_person`, `tix.gold.fact_session_identity`) and `events_reference` (`tix.gold.dim_event`) |
+| `catalog/products/tix-ml-features.yml` (new) | Product `tix-ml-features` (draft 0.1.0, domain Customer, owner `data_science`). Artifacts `purchase_propensity_features` and `plan_risk_features`. The description says these are for training, not reporting, and that the data is generated |
+| `tests/test_ontology_readiness.py` | The shipped-repo test now requires ZERO gaps and that "every gold table and metric view belongs to a data product" is OK (before, it tolerated that one gap) |
+| `docs/WORKSPACE_TEST_PLAN.md` | New Phase 7 (tests M1 to M5) with the exact counts to expect; canary cleanup recorded |
+
+Not changed: the pipeline, contracts, the Job, `tag`, `governance`, `certify`, the Pages and domains. The new product uses the existing Customer domain; the plan-risk table's own contract says domain `sales`, so if you would rather have it under Sales, say so and I will move it (a one-line change, but it needs its own product).
+
+### What to expect after applying
+- `py -m pytest -m "not spark"`: **122 passed** in the sandbox (8 skipped there for lack of pyspark). `py tools\catalog_tool.py lint`: 4 products, 0 errors, 0 warnings.
+- After the `tag` task runs with this version: `applied 38 statements, 0 skipped` (19 objects x 2), `data_product` on 19 objects (was 13), Customer 10 objects (was 4), Baseball Operations 5, Sales 4.
+- Readiness live: `data_product tag present: 19 of 19`, no GAP.
+- `governance --certify` is unaffected: it certifies by contract layer, not by product, and already covered all 19.
+
+### Verified, and where
+- Sandbox: Tier A; with the new product file removed the readiness test fails.
+- NOT verified in your workspace: the tag counts above (Phase 7 checks them).
+
+## Update 14: 2026-12-08. A `certify` task that fails loudly, the `verify` fixture decided, three fbl descriptions rewritten, and the "publish the domain first" finding
+This zip contains Updates 2 to 13 as well. Apply it instead of Update 13.
+
+### Why
+Your second workspace session showed that everything in the plan works, and left four items that were only on a list: (1) certification was manual, so after every full Job run the five metric views lose their tags and certification (they are re-created each run); (2) a closed certification gate printed `CLOSED` and the task still ended green; (3) `verify` had an open item about `--fixture`; (4) three fbl dimension descriptions said how a value is guaranteed instead of what it means. The domain tests also showed that a Page in an unpublished domain does not reach Genie One.
+
+### What changed
+| Area | Change |
+|---|---|
+| `resources/tix_platform.job.yml` | New last task `certify`: depends on `tag`, `governance` and `verify`, runs `governance --certify --run-id {{job.run_id}} --apply`. Header rewritten: certification and the `verify` fixture decision are explained, the two open items are gone |
+| `tools/governance_sql.py` | `main` exits **1** when `--certify --apply` was requested and the gate is CLOSED. It prints `CERTIFICATION NOT APPLIED` and `FAILING ON PURPOSE`, and still writes the comments first (they do not depend on the gate). A dry run with a closed gate exits 0 and says apply would fail. `main` takes an optional `spark` so it can be tested |
+| `tests/test_governance_sql.py` | 6 new tests: closed gate with `--apply` fails but still applies comments; closed gate without a run id fails; dry run exits 0; open gate certifies 19 and exits 0; no `--certify` is unaffected; the Job has the `certify` task wired as above |
+| `tests/test_verify_fixture_matches_generate.py` (new) | Reads the Job and the generator's defaults: `verify` may use `--fixture` only if `generate` is the golden input (seed 7, everything else default), and must use it if it is. The Job's `generate` is not (strong signal, more orders, other intervals), so `verify` correctly has no `--fixture`. 5 tests |
+| `contracts/gold/fbl_gold_dim_team.yaml`, `fbl_gold_dim_player.yaml` | Descriptions of `mascot`, `full_name` and `nickname` now say what the value means (and that `None` means not recorded). Version 1.0.0 to 1.0.1 for both (a changed contract with an unchanged version is a policy error in `contract_tool.py diff`) |
+| `catalog/products/fbl-league-stats.yml` | The product points at `dim_player` and `dim_team` 1.0.1 (the catalog lint checks this) |
+| `tools/catalog_tool.py`, `tests/test_bulk_export.py`, `docs/import/` (regenerated) | The domain sheet and the README now say: publish every domain before importing its Pages (observed: an unpublished domain's Page was not used by Genie One). 1 new test |
+| `docs/WORKSPACE_TEST_PLAN.md` | "Where we are" rewritten from your results; the results sheet is filled in; B3 versus D is resolved from the publish log; the K2 and K3 canary results are marked inconclusive with the three things to check first |
+| `docs/RUNBOOK.md`, `docs/CONTRACTS_CHANGELOG.md` | The `certify` task and the `verify` decision are documented; the changelog records the description change and version bumps |
+
+Not changed: the pipeline, the stages, `tag`, `readiness`, the probe, `contracts_bundle.json` and `src/notebooks/fbl_dq_pipeline.py` (both were already out of date relative to the contracts before this update and the live Job does not use them).
+
+### What to expect after applying
+- `py -m pytest -m "not spark"`: **122 passed** in the sandbox (8 skipped there for lack of pyspark; on your machine fewer skip).
+- Update the live `tix-platform` Job to add the `certify` task (copy the last task from `resources/tix_platform.job.yml`, or bundle bind). Until then nothing changes in Databricks.
+- The next full Job run: `certify` runs last and prints `certification gate: open: 8 verification checks passed for run <this run's id>` and `applied 183 statements, 0 skipped`. If `verify` failed, `certify` is skipped (its dependency failed). If the gate is closed for any other reason, the task is red.
+- `governance` writes the three new descriptions on that run (the gold comments change for `mascot`, `full_name`, `nickname`).
+- Because the contracts changed, the code version stamp changes: `lakehouse_tests` must pass in the same Job run for `verify`'s `code_was_tested` check to pass (it does by order).
+
+### Verified, and where
+- Sandbox: Tier A. I broke each change on purpose: with `return 1` replaced by `return 0` the two closed-gate tests fail; with `certify` depending on `pipeline` instead of `verify` the Job test fails; with `--fixture seed7` added to `verify` the fixture test fails.
+- NOT verified in your workspace: the `certify` task in a real Job run, and that a closed gate shows red in the Jobs UI.
+- Not changed, and a known gap: the gate checks that the run has passing verification rows, not that this run was the last one to publish gold. Your publish log showed gold re-published by later test runs than the one you certified. Here the data was identical so nothing was certified wrongly, but the gate would not have noticed.
+
+## Update 13: 2026-12-07. Bulk-import files carry real Unity Catalog names; the test plan now has ontology canary tests
+This zip contains Updates 2 to 12 as well. Apply it instead of Update 12.
+
+### Why
+The first Genie Code bulk import (`baseball_operations`, from your workspace) showed three things. (1) The related assets in the term files were written as `fbl.gold.dim_team` and `tix.silver.event_participant`: the first part is a data PRODUCT, not a catalog, so Genie Code could not find them and mapped them to the real tables itself. (2) The Pages came out Published although the prompt said drafts. (3) The owner was not set and the source file could not be linked. Separately, a correct Genie One answer could not tell you whether the ontology did anything, because the real terms overlap with the column comments.
+
+### What changed
+| Area | Change |
+|---|---|
+| `tools/catalog_tool.py` | New `asset_ref` resolves a related asset to `<catalog>.<physicalName>` from its contract (`pipeline_mlb_dev.gold.fbl_dim_team`, view or table). `bulk_files` and `bulk_export` take the contracts and refuse to write a file when an asset cannot be resolved. New `--uc-catalog` option (default `pipeline_mlb_dev`) on `bulk-export` |
+| Prompts in `docs/import/02_genie_code_prompts.md` | Ask Genie Code to link exactly the listed Unity Catalog names (skip and tell you if one does not exist), to leave the owner unset, to show the proposal and wait for your go-ahead, and not to publish. The "Create them as drafts" line is gone because it was ignored |
+| `docs/import/` (regenerated) | All 7 term files use full names. README records what the first import verified (Markdown accepted, source file not linkable, owner not carried over, Pages came out Published) |
+| `tests/test_bulk_export.py` | 3 new tests (9 in all): every related asset is `pipeline_mlb_dev.<schema>.<table>` and never starts with a product id; an unresolvable asset stops the export; the prompts contain the new instructions |
+| `docs/WORKSPACE_TEST_PLAN.md` | New "Where we are" section with your results so far; Phase 4 reworked (domains first, per-domain checks, a note on the rate-limit error you hit); new Phase 6 with canary tests K1 to K7 (a throwaway Page, a throwaway column comment, a throwaway certified table, synonym, invented-term and propagation checks) and a table for reading them together; the results sheet is pre-filled |
+
+Not changed: the catalog YAML, the Job files, the pipeline, contracts, `governance`, `tag`, `readiness`. Which product owns the six orphan tables is still your decision.
+
+### What to expect after applying
+- `py -m pytest -m "not spark"`: **110 passed, 1 skipped** on your machine (the sandbox shows 8 skipped for lack of pyspark).
+- `py tools\catalog_tool.py lint`: 0 errors. `py tools\catalog_tool.py bulk-export` rewrites `docs/import/` to exactly what is in the zip.
+- The three Pages already in your workspace were imported from the OLD files; nothing here changes them. Compare them with the new `pages/baseball_operations.md` (test G4).
+
+### Verified, and where
+- Sandbox: Tier A; with the old behaviour (contract id as the asset name) put back, the stale-files test and the new Unity Catalog name test both fail. The new names match the tables Genie Code chose in your workspace (`fbl_dim_team`, a `tix_event_participant` table, `mv_fbl_batting`).
+- NOT verified: that Genie Code links exactly the names it is given, that it waits for a go-ahead and does not publish, and everything in Phase 6. Those are what the plan tests.
+- The rate-limit message (`Failed to get domain due to rate limiting`) is recorded as a finding; the cause is not known.
+
 ## Update 12: 2026-12-07. Readiness no longer blames the tag task for tables that are in no data product
 This zip contains Updates 2 to 11 as well. Apply it instead of Update 11.
 

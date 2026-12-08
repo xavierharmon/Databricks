@@ -1,0 +1,24 @@
+apiVersion: v1.0.0
+kind: DataProduct
+id: tix-ml-features
+name: ML Features
+version: 0.1.0
+status: draft
+domain: customer
+description:
+  purpose: Training rows for the two models the platform trains, one row per example, with only facts known at the time. One predicts whether a visitor buys an event within 30 days of first looking at it; the other whether an installment plan reaches 80 percent paid.
+  limitations: Built for training, not for reporting. The sample data is generated, so model scores say how the pipeline behaves, not how real customers behave. Rows are fixed at the time of the run.
+  usage: Read these tables to train or score models. Do not use them for business reporting; use the metric views in the other products.
+team: {name: Data Science, owner: data_science, technical_contact: data_engineering}
+support: [{channel: "#tix-data", tool: chat}]
+tags: [tix, ml, draft]
+artifacts:
+  - name: purchase_propensity_features
+    description: Training rows for will this visitor buy this event within 30 days of first looking at it.
+    versions:
+      - {version: 0.1.0, status: draft, out: [{contractId: tix.gold.feature_purchase_propensity, version: 1.0.0}]}
+  - name: plan_risk_features
+    description: Training rows for will this installment plan reach 80 percent paid.
+    versions:
+      - {version: 0.1.0, status: draft, out: [{contractId: tix.gold.feature_plan_risk, version: 1.0.0}]}
+consumers: [model_training]

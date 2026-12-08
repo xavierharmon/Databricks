@@ -6,7 +6,7 @@
 Synonyms: return visits
 Description: A return visit to an event page before the visitor buys a ticket for it.
 Owner: marketing_analytics
-Related assets: metric view `tix.semantic.mv_engagement`
+Related assets: view `pipeline_mlb_dev.semantic.mv_engagement`
 
 ## Definition
 Be-backs = visits before purchase minus one. A visit is a session that viewed the event. A buyer who purchased on the first visit has zero be-backs.
@@ -21,7 +21,7 @@ Be-backs = visits before purchase minus one. A visit is a session that viewed th
 Synonyms: none
 Description: Journeys that ended in a purchase divided by all journeys.
 Owner: marketing_analytics
-Related assets: metric view `tix.semantic.mv_engagement`
+Related assets: view `pipeline_mlb_dev.semantic.mv_engagement`
 
 ## Definition
 A journey is one person and one event. Conversion rate is journeys with a purchase divided by all journeys, so visitors who never buy are included.
@@ -31,7 +31,7 @@ A journey is one person and one event. Conversion rate is journeys with a purcha
 Synonyms: none
 Description: The price in force for an event section at the moment a visitor viewed it.
 Owner: marketing_analytics
-Related assets: contract `tix.silver.price_change`
+Related assets: table `pipeline_mlb_dev.silver.tix_price_change`
 
 ## Definition
 Price at visit is found by an as-of lookup: the latest price change at or before the view time, for the event and section viewed.

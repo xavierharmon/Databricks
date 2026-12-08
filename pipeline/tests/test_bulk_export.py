@@ -20,8 +20,12 @@ CT = importlib.util.module_from_spec(spec)
 sys.modules["catalog_tool_for_bulk"] = CT
 spec.loader.exec_module(CT)
 
+if not (PIPELINE / "contracts").is_dir():
+    pytest.skip("contracts/ is not present: related assets are resolved from the contracts", allow_module_level=True)
+
 CAT = CT.load_catalog(PIPELINE / "catalog")
-FILES = CT.bulk_files(CAT)
+CONTRACTS = CT.load_contracts([str(PIPELINE / "contracts")])
+FILES = CT.bulk_files(CAT, CONTRACTS)
 
 
 def _h1(text):
@@ -88,8 +92,47 @@ def test_the_files_on_disk_are_what_the_generator_writes_now():
 
 
 def test_export_removes_a_term_file_that_no_longer_has_terms(tmp_path):
-    CT.bulk_export(CAT, tmp_path)
+    CT.bulk_export(CAT, tmp_path, CONTRACTS)
     (tmp_path / "pages" / "gone__domain.md").write_text("old")
-    CT.bulk_export(CAT, tmp_path)
+    CT.bulk_export(CAT, tmp_path, CONTRACTS)
     assert not (tmp_path / "pages" / "gone__domain.md").exists()
     assert (tmp_path / "pages" / "data_platform.md").exists()
+
+
+def test_related_assets_are_unity_catalog_names_never_product_ids():
+    """The first import wrote `fbl.gold.dim_team`: `fbl` is a data product, not a catalog, so Genie Code could not find it and guessed. Every related asset must be
+    catalog.schema.table in the pipeline catalog, and must be the table the contract says is physically written."""
+    pages = {k: v for k, v in FILES.items() if k.startswith("pages/")}
+    seen = 0
+    for name, text in pages.items():
+        for line in (l for l in text.splitlines() if l.startswith("Related assets:")):
+            if line == "Related assets: none":
+                continue
+            for kind, ref in re.findall(r"(table|view) `([^`]+)`", line):
+                seen += 1
+                assert ref.startswith(CT.UC_CATALOG + "."), f"{name}: {ref} is not in {CT.UC_CATALOG}"
+                assert ref.count(".") == 2, f"{name}: {ref} is not catalog.schema.table"
+                assert not ref.startswith(("fbl.", "tix.")), f"{name}: {ref} starts with a product id"
+    assert seen >= 20, "expected the related assets of the existing terms to be present"
+    for p in CAT["pages"]:
+        for a in p.get("related_assets") or []:
+            kind, ref = CT.asset_ref(a, CONTRACTS)
+            assert ref in FILES[f"pages/{p['domain'].replace('/', '__')}.md"], f"{p['page']}: {ref}"
+
+
+def test_an_asset_that_cannot_be_resolved_stops_the_export_instead_of_writing_a_wrong_name():
+    cat = {**CAT, "pages": [dict(CAT["pages"][0], related_assets=[{"kind": "contract", "name": "fbl.gold.no_such_table"}])]}
+    with pytest.raises(ValueError, match="no_such_table"):
+        CT.bulk_files(cat, CONTRACTS)
+
+
+def test_the_prompts_ask_for_the_unity_catalog_links_and_a_go_ahead_and_not_to_publish():
+    prompts = FILES["02_genie_code_prompts.md"]
+    for must in ("Unity Catalog names", "wait for my go-ahead", "Do not publish them", "leave the Page owner unset"):
+        assert must in prompts, must
+    assert "Create them as drafts" not in prompts, "the first import ignored this and published; the prompt must say what we actually want"
+
+
+def test_the_sheet_and_readme_say_the_domain_must_be_published_before_its_pages_reach_genie_one():
+    assert "Publish every domain" in FILES["01_domains.md"] and "before you import its Pages" in FILES["01_domains.md"]
+    assert "Publish the domain, not just the Pages" in FILES["README.md"]

@@ -63,6 +63,66 @@ def run_probes(spark, catalog, emit):
         back_n = spark.table(f"{q}.t").count()
         return (now_n == 4 and old_n == 3 and back_n == 3), f"history rows {len(hist)}; before {old_n}, after insert {now_n}, after RESTORE {back_n} (expected 3, 4, 3)"
 
+    @probe("delta_describe_history_and_detail")
+    def _():
+        h = _first(spark, f"DESCRIBE HISTORY {q}.t")
+        d = _first(spark, f"DESCRIBE DETAIL {q}.t")[0]
+        ops = [r["operation"] for r in h]
+        return bool(h and d), f"history operations (newest first) {ops}; DESCRIBE DETAIL has {len(d)} fields incl. numFiles={d['numFiles']}, sizeInBytes={d['sizeInBytes']}"
+
+    @probe("delta_timestamp_as_of_and_deep_clone")
+    def _():
+        spark.sql(f"DROP TABLE IF EXISTS {q}.t_clone")
+        ts = _first(spark, f"DESCRIBE HISTORY {q}.t")[0]["timestamp"]
+        n_ts = spark.sql(f"SELECT * FROM {q}.t TIMESTAMP AS OF '{ts}'").count()
+        spark.sql(f"CREATE TABLE {q}.t_clone DEEP CLONE {q}.t")
+        n_clone = spark.table(f"{q}.t_clone").count()
+        return (n_ts >= 0 and n_clone == spark.table(f"{q}.t").count()), f"TIMESTAMP AS OF the latest commit returned {n_ts} rows; DEEP CLONE copied {n_clone} rows"
+
+    @probe("delta_change_data_feed")
+    def _():
+        spark.sql(f"DROP TABLE IF EXISTS {q}.cdf")
+        spark.sql(f"CREATE TABLE {q}.cdf (k STRING, v INT) TBLPROPERTIES (delta.enableChangeDataFeed = true)")
+        spark.sql(f"INSERT INTO {q}.cdf VALUES ('a', 1), ('b', 2)")
+        spark.sql(f"UPDATE {q}.cdf SET v = 20 WHERE k = 'b'")
+        kinds = sorted({r["_change_type"] for r in _first(spark, f"SELECT * FROM table_changes('{q}.cdf', 0)")})
+        return kinds == ["insert", "update_postimage", "update_preimage"], f"change types seen {kinds} (expected insert, update_postimage, update_preimage)"
+
+    @probe("delta_check_and_not_null_constraints")
+    def _():
+        spark.sql(f"DROP TABLE IF EXISTS {q}.cons")
+        spark.sql(f"CREATE TABLE {q}.cons (k STRING NOT NULL, v INT)")
+        spark.sql(f"ALTER TABLE {q}.cons ADD CONSTRAINT v_positive CHECK (v > 0)")
+        refused = []
+        for label, stmt in (("NULL into NOT NULL", f"INSERT INTO {q}.cons VALUES (NULL, 1)"), ("CHECK violated", f"INSERT INTO {q}.cons VALUES ('a', -1)")):
+            try:
+                spark.sql(stmt)
+            except Exception:  # noqa: BLE001: the refusal IS the result
+                refused.append(label)
+        return len(refused) == 2, f"refused: {refused} (a constraint fails the whole write, unlike our quarantine action, which keeps the good rows)"
+
+    @probe("volume_file_rename_and_hidden_names")
+    def _():
+        import shutil
+        base = f"/Volumes/{catalog}/bronze/landing"
+        if not os.path.isdir(base):
+            return True, f"INFO: {base} is not visible from here (laptop?), so the Volume rename could not be probed"
+        d = f"{base}/zz_probe_rename"
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        try:
+            with open(f"{d}/.part.csv.tmp", "w") as f:
+                f.write("k,v\nhidden,1\n")
+            with open(f"{d}/_receipt.csv", "w") as f:
+                f.write("k,v\nreceipt,1\n")
+            with open(f"{d}/.final.csv.tmp", "w") as f:
+                f.write("k,v\nx,1\n")
+            os.replace(f"{d}/.final.csv.tmp", f"{d}/final.csv")
+            seen = spark.read.option("header", "true").csv(d + "/").count()
+            return (os.path.exists(f"{d}/final.csv") and seen == 1), f"rename into place worked; Spark read {seen} row(s) from a folder holding one visible file, one '.'-prefixed temp file and one '_'-prefixed file (expected 1: both hidden names ignored)"
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     @probe("content_fingerprint_on_this_engine")
     def _():
         from lib import publish_guard as PG
@@ -128,6 +188,13 @@ $$""")
         return (col_kept and tbl_kept), (f"column comment kept: {col_kept}; table comment kept: {tbl_kept}"
                                           + ("" if (col_kept and tbl_kept) else "  -> comments are LOST by publish: run the governance task after every publish (it is idempotent)"))
 
+    @probe("overwrite_publish_history_info")
+    def _():
+        # Update 17: the history of the overwrite the comments probe just did. Compare with DESCRIBE HISTORY of a real gold table (docs/DELTA_AND_LINEAGE_LAB.md, step 1)
+        # to see whether the two writes differ in operation or in operationParameters, which would explain why the probe loses column comments and the real publish does not.
+        h = _first(spark, f"DESCRIBE HISTORY {q}.cm")[0]
+        return True, f"INFO: latest commit on the overwritten table: operation={h['operation']}; operationParameters={dict(h['operationParameters'])}"
+
     @probe("alter_set_tags_key_value")
     def _():
         spark.sql(f"ALTER TABLE {q}.t SET TAGS ('data_product' = 'probe', 'product_artifact' = 'probe')")
@@ -152,7 +219,7 @@ $$""")
         spark.sql(f"SET TAG ON TABLE {q}.t `system.certification_status` = `certified`")
         return True, "SET TAG ON TABLE with system.certification_status was accepted (certifying needs this privilege: you have it)"
 
-    for tbl in ("system.access.table_lineage", "system.billing.usage"):
+    for tbl in ("system.access.table_lineage", "system.access.column_lineage", "system.billing.usage"):
         @probe(f"system_table[{tbl}]")
         def _(tbl=tbl):
             n = len(_first(spark, f"SELECT * FROM {tbl} LIMIT 1"))
@@ -167,6 +234,11 @@ $$""")
 
     emit("MANUAL", "sql_alerts", "SQL > Alerts: can you create one on a query and add an email destination? (not probe-able from code)")
     emit("MANUAL", "app_user_authorization", "Compute > Apps > your app > Edit > look for 'user authorization' / on-behalf-of scopes (needed for row-level security in the app)")
+    emit("MANUAL", "file_arrival_trigger_on_a_volume", "Probe T1 (docs/WORKSPACE_TEST_PLAN.md Phase 9): Jobs > a throwaway Job > Add trigger > File arrival, URL = a scratch folder in a Volume. Is it accepted?")
+    emit("MANUAL", "file_arrival_for_replaced_files_and_subfolders", "Probes T2 and T3 (Phase 9): does the trigger fire when an existing file is OVERWRITTEN, and when a file lands in a SUBfolder of the watched path?")
+    emit("MANUAL", "shortest_schedule", "Probe T4 (Phase 9): Jobs > Add schedule > cron every 5 minutes (then every minute). What is the shortest interval Free Edition accepts?")
+    emit("MANUAL", "failure_email_arrives", "Probe T5 = test N6 (Phase 8): does the on_failure e-mail actually arrive on Free Edition, and how long after the failure?")
+    emit("MANUAL", "catalog_explorer_lineage_tab", "Catalog Explorer > a gold table > Lineage tab (also for a silver table and a metric view): is it shown, table level and column level? (the Delta and lineage lab, step 8)")
     emit("INFO", "catalog_publish_prerequisite", "tools/catalog_tool.py publish needs an account-level Discover page; Databricks documents Free Edition as having no account console or account-level APIs, so expect this to be unavailable: confirm in the UI")
 
 

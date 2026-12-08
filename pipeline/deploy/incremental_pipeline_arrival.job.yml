@@ -1,0 +1,97 @@
+# ONE-OFF Job (Update 17), variant A: a FILE ARRIVAL trigger on the drip's receipt folder starts the pipeline. Paste by hand (Jobs > Create job > menu > Edit as YAML).
+# The trigger is created PAUSED. Unpause it after tix-platform-incremental-drip has run `init_receipts` (the watched folder must exist), then start the drip.
+# Why it watches landing/tix/_receipts and not landing/tix: the snapshot files customer.csv and event.csv are REPLACED in place, and whether a replaced file
+#   counts as a new arrival is exactly what Stage 0 probe T2 tells you. A receipt is always a NEW file, so it fires either way. Whether the trigger sees files in
+#   subfolders is probe T3. The documentation says the trigger checks subdirectories recursively and that OVERWRITING a same-name file does NOT trigger a run
+#   (so the receipt design is needed; T2 checks it on Free Edition). It also says the check is best effort, about once a minute. The numbers below (60 s minimum between fires, 30 s quiet period) are choices, not Databricks defaults.
+# WHAT IT RUNS: the REAL pipeline and verify tasks, copied from resources/tix_platform.job.yml (a test checks they are identical, except that there is no
+#   `deliver` dependency). No generate, no deliver: the files are put there by tix-platform-incremental-drip. `verify` runs the 8 generic checks only; the
+#   golden check (`verify --fixture seed7`) is a manual final step after batch 6 has landed (see docs/WORKSPACE_TEST_PLAN.md Phase 9).
+# QUOTA: every fire is a full pipeline run (bronze reads every file again, silver rebuilds, gold is rebuilt and published). Free Edition quotas are unknown.
+#   Start with last_batch 3 and wait_minutes 3 on the drip Job, and PAUSE this Job's trigger or schedule when the experiment is over.
+# OVERLAP: max_concurrent_runs is 1 and queue.enabled is true, so a fire during a run should QUEUE (unverified): the report shows it as a run that starts late.
+#   For the arrival trigger the documentation (docs.databricks.com/aws/en/jobs/file-arrival-triggers) says the minimum-time-between-triggers cooldown counts from when
+#   the previous run COMPLETES, so that trigger should rarely overlap; a schedule is the variant that can fire while a run is still going.
+# NOT PROVEN: trigger behaviour on Free Edition, timing, queueing.
+resources:
+  jobs:
+    tix_platform_incremental_pipeline_arrival:
+      name: tix-platform-incremental-pipeline-arrival
+      tasks:
+        - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_pipeline.py
+            parameters:
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --data-root
+              - /Volumes/pipeline_mlb_dev/bronze/landing
+              - --run-id
+              - "{{job.run_id}}"
+              - --contracts-dir
+              - "{{job.parameters.contracts_dir}}"
+              - --steps
+              - "{{job.parameters.steps}}"
+              - --stages
+              - "{{job.parameters.stages}}"
+              - --entities
+              - "{{job.parameters.entities}}"
+              - --plan-only
+              - "{{job.parameters.plan_only}}"
+              - --fail-on-rejects
+              - "{{job.parameters.fail_on_rejects}}"
+              - --product
+              - "{{job.parameters.product}}"
+          environment_key: Default
+        - task_key: verify
+          depends_on:
+            - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - verify
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --run-id
+              - "{{job.run_id}}"
+              - --product
+              - fbl,tix
+          environment_key: Default
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      email_notifications:
+        on_failure:
+          - xharmon014@gmail.com
+      trigger:
+        pause_status: PAUSED
+        file_arrival:
+          url: /Volumes/pipeline_mlb_dev/bronze/landing/tix/_receipts/
+          min_time_between_triggers_seconds: 60
+          wait_after_last_change_seconds: 30
+      parameters:
+        - name: contracts_dir
+          default: /Volumes/pipeline_mlb_dev/governance/pipeline/contracts
+        - name: entities
+          default: all
+        - name: fail_on_rejects
+          default: "false"
+        - name: plan_only
+          default: "false"
+        - name: product
+          default: all
+        - name: stages
+          default: all
+        - name: steps
+          default: all
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+      performance_target: PERFORMANCE_OPTIMIZED

@@ -91,4 +91,4 @@ Databricks has no file import for domains. Create them in the UI (Discover, then
 - Owners (optional; names from our YAML, pick the matching person or group, or leave blank): technical data_engineering; business data_governance
 - Glossary terms to import into it: 4 (file `pages/data_platform.md`)
 
-A new domain starts as a draft. Publish it (the Publish button) so consumers and Genie One can see it.
+A new domain starts as a draft. **Publish every domain (the Publish button) before you import its Pages.** In the first test, a published Page was ignored by Genie One until its DOMAIN was published; after that, Genie One cited the Page and used its wording.

@@ -1,0 +1,112 @@
+# ONE-OFF Job (Update 17): plays the part of a source system that delivers a new day of ticket data every few minutes. Kept out of resources/ on purpose,
+# like workspace_test.job.yml: paste it by hand (Jobs > Create job > menu > Edit as YAML > paste what is under `resources:`) and delete it when done.
+# WHAT IT TOUCHES: it generates the DEFAULT seed-7 data (all generator options default, so tests/golden/golden.json applies) into a SEPARATE folder,
+#   landing/incr_generated, then WIPES and refills the REAL landing folder landing/tix (`stage --through 0 --reset`: history load only) and drips batches 1..N into it.
+#   While this runs, the live tix-platform Job must NOT run (its `deliver` task also wipes landing/tix). After the experiment run tix-platform once to put
+#   the tables back on its own (non-default) data.
+# TASKS: generate, check, prepare (history load), init_receipts (creates landing/tix/_receipts, which a file arrival trigger needs), then drip.
+# PARAMETERS: wait_minutes (the X), last_batch (the N; the generator makes 6), test_id (label in governance.incremental_test_log).
+#   With wait_minutes 2 and last_batch 6 the drip takes about 12 minutes; for the lean first pass use wait_minutes 3 and last_batch 3.
+# NOT PROVEN: the whole Job has never run in a workspace (sandbox: copy logic, log rows and YAML are tested with a fake session).
+resources:
+  jobs:
+    tix_platform_incremental_drip:
+      name: tix-platform-incremental-drip
+      tasks:
+        - task_key: generate
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - generate
+              - --out
+              - /Volumes/pipeline_mlb_dev/bronze/landing/incr_generated
+              - --seed
+              - "7"
+              - --batches
+              - "6"
+          environment_key: Default
+        - task_key: check
+          depends_on:
+            - task_key: generate
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - check
+              - /Volumes/pipeline_mlb_dev/bronze/landing/incr_generated
+          environment_key: Default
+        - task_key: prepare
+          depends_on:
+            - task_key: check
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - stage
+              - --src
+              - /Volumes/pipeline_mlb_dev/bronze/landing/incr_generated
+              - --dst
+              - /Volumes/pipeline_mlb_dev/bronze/landing/tix
+              - --through
+              - "0"
+              - --reset
+          environment_key: Default
+        - task_key: init_receipts
+          depends_on:
+            - task_key: prepare
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - drip
+              - --dst
+              - /Volumes/pipeline_mlb_dev/bronze/landing/tix
+              - --init
+          environment_key: Default
+        - task_key: drip
+          depends_on:
+            - task_key: init_receipts
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - drip
+              - --catalog
+              - pipeline_mlb_dev
+              - --src
+              - /Volumes/pipeline_mlb_dev/bronze/landing/incr_generated
+              - --dst
+              - /Volumes/pipeline_mlb_dev/bronze/landing/tix
+              - --first
+              - "1"
+              - --last
+              - "{{job.parameters.last_batch}}"
+              - --wait-minutes
+              - "{{job.parameters.wait_minutes}}"
+              - --test-id
+              - "{{job.parameters.test_id}}"
+          environment_key: Default
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      email_notifications:
+        on_failure:
+          - xharmon014@gmail.com
+      parameters:
+        - name: wait_minutes
+          default: "2"
+        - name: last_batch
+          default: "6"
+        - name: test_id
+          default: inc1
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+      performance_target: PERFORMANCE_OPTIMIZED

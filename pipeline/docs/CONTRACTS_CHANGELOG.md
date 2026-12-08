@@ -54,3 +54,7 @@ Add under the other pointer lines in your project README:
 ## Update 8 (2026-12-04): descriptions only
 
 Property descriptions were rewritten in 11 `contracts/tix/gold/*.yaml` (generated from `tools/tix_gold_descriptions.py`), `contracts/gold/fbl_gold_fact_batting.yaml`, both `contracts/semantic/fbl_semantic_*.yaml` and two tix semantic contracts. No schema, rule, key or SLA changed, and no `version` was bumped.
+
+## Update 14 (2026-12-08): three descriptions, patch versions
+
+`fbl.gold.dim_team` (`mascot`) and `fbl.gold.dim_player` (`full_name`, `nickname`): descriptions now say what the value means instead of how it is guaranteed. No schema, rule, key or SLA changed. Both contracts went 1.0.0 to 1.0.1 (a patch bump; `contract_tool.py diff` reports "version policy OK"), and `catalog/products/fbl-league-stats.yml` was updated to point at 1.0.1. The Update 8 description changes were NOT version-bumped; `contract_tool.py diff` against a pre-Update-8 copy would flag them. Left as is.

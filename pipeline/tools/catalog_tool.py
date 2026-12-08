@@ -47,6 +47,7 @@ ICONS = {"ADDRESS_BOOK", "ALARM", "ARROWS_IN", "ATOM", "BALLOON", "BANK", "BARRI
 PAGE_STATES = {"draft", "published"}
 PRODUCT_STATUS = {"draft", "active", "deprecated"}
 ASSET_KINDS = {"contract", "metric_view", "table"}
+UC_CATALOG = "pipeline_mlb_dev"  # the Unity Catalog catalog the pipeline writes to; product ids such as fbl and tix are NOT catalogs
 PII = [(re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "an email address"), (re.compile(r"\b\d{3}[-. ]\d{3}[-. ]\d{4}\b"), "a phone number")]
 
 
@@ -291,9 +292,24 @@ def _stem(domain_id):
     return domain_id.replace("/", "__")
 
 
-def bulk_files(cat):
+def asset_ref(asset, contracts, uc_catalog=UC_CATALOG):
+    """(kind word, Unity Catalog name) for a Page's related asset, or None when it cannot be resolved.
+    Why: the catalog YAML names an asset by its contract id (fbl.gold.dim_team), whose first part is the data PRODUCT, not a catalog. Databricks needs
+    catalog.schema.table. Update 12's first import showed what happens otherwise: Genie Code could not find `fbl` or `tix` and guessed the tables."""
+    name = asset.get("name")
+    if asset.get("kind") == "table":
+        return ("table", name) if name and name.count(".") == 2 else None
+    c = (contracts or {}).get(name)
+    if not c:
+        return None
+    obj = c["schema"][0]
+    return ("view" if obj.get("physicalType") == "view" else "table", f"{uc_catalog}.{obj['physicalName']}")
+
+
+def bulk_files(cat, contracts, uc_catalog=UC_CATALOG):
     """{relative path: text} for docs/import: what you need to create the domains and bulk-import the glossary terms in the Databricks UI.
-    Pure and deterministic, so a test can compare it with the files on disk.
+    Pure and deterministic, so a test can compare it with the files on disk. Related assets are written as full Unity Catalog names (see asset_ref);
+    an asset that cannot be resolved raises, so a file with a wrong name is never written.
     Why files and not an API call: Databricks has no file import for domains (UI, REST API or Terraform only), and its bulk import for Pages is a
     Genie Code conversation in the UI that reads attached documents. So this writes the documents and the exact words to say."""
     dom = {d["id"]: d for d in cat["domains"]}
@@ -302,6 +318,9 @@ def bulk_files(cat):
         by_dom.setdefault(pg["domain"], []).append(pg)
     for v in by_dom.values():
         v.sort(key=lambda x: x["title"].lower())
+    unresolved = [f"{pg['page']}: {a.get('kind')} {a.get('name')!r}" for pg in cat["pages"] for a in pg.get("related_assets") or [] if asset_ref(a, contracts, uc_catalog) is None]
+    if unresolved:
+        raise ValueError("related assets with no contract (or a table name that is not catalog.schema.table): " + "; ".join(unresolved))
 
     def path_name(d):
         names = []
@@ -331,13 +350,16 @@ def bulk_files(cat):
             sheet.append(f"- Owners (optional; names from our YAML, pick the matching person or group, or leave blank): technical {', '.join(own.get('technical') or []) or 'none'}; business {', '.join(own.get('business') or []) or 'none'}")
         n = len(by_dom.get(d["id"], []))
         sheet.append(f"- Glossary terms to import into it: {n}" + (f" (file `pages/{_stem(d['id'])}.md`)" if n else ""))
-    sheet.append("\nA new domain starts as a draft. Publish it (the Publish button) so consumers and Genie One can see it.")
+    sheet.append("\nA new domain starts as a draft. **Publish every domain (the Publish button) before you import its Pages.** In the first test, a published Page was ignored "
+                 "by Genie One until its DOMAIN was published; after that, Genie One cited the Page and used its wording.")
     files["01_domains.md"] = "\n".join(sheet) + "\n"
 
     prompts = ["# Step 2: bulk import the glossary terms, one domain at a time\n",
                "_Generated. In Databricks: Discover, then Pages, then Create page, open the Genie Code pane, choose **Bulk import pages**, paste the prompt for the domain, "
-               "attach its file with the plus icon, review the proposed Pages, then confirm. They are created as drafts; a Page manager or curator publishes them._\n",
-               "Start with `data_platform` (4 terms): check the result against the file before doing the rest.\n"]
+               "attach its file with the plus icon, review the proposed Pages and their links, then confirm._\n",
+               "Create the domain first (step 1). Import each domain ONCE: a second import makes duplicate Pages. "
+               "Seen in the first import (`baseball_operations`): the Pages ended up **Published**, not drafts, so treat a confirmed import as live and check each Page straight afterwards.\n",
+               "Start with a domain you have not imported yet and check the result against its file before doing the rest.\n"]
     for d in cat["domains"]:
         pgs = by_dom.get(d["id"], [])
         if not pgs:
@@ -346,9 +368,11 @@ def bulk_files(cat):
         prompts.append("```\n" + (
             f"Bulk import Pages into the domain \"{d['display_name']}\"" + (f" (a subdomain of \"{dom[d['parent']]['display_name']}\")" if d["parent"] else "") + ".\n"
             f"The attached file has {len(pgs)} glossary terms. Each level-1 heading (a line starting with '# ') is one Page: its title is the Page title.\n"
-            "Under each heading, 'Synonyms:' and 'Description:' are the Page synonyms and description, and 'Owner:' and 'Related assets:' are context.\n"
+            "Under each heading, 'Synonyms:' and 'Description:' are the Page synonyms and description. 'Owner:' is context only: leave the Page owner unset.\n"
             "Everything after the 'Related assets:' line, up to the next level-1 heading, is the Page body: keep it exactly as written, including its '##' headings.\n"
-            "Do not merge, rename, split or drop terms, and do not invent new ones. Create them as drafts.") + "\n```")
+            "'Related assets:' lists Unity Catalog names (catalog.schema.table). Link each Page to exactly those assets. If a name does not exist, skip that link and tell me; "
+            "do not substitute a similar table.\n"
+            "Do not merge, rename, split or drop terms, and do not invent new ones. Show me the proposed Pages and links and wait for my go-ahead. Do not publish them.") + "\n```")
     files["02_genie_code_prompts.md"] = "\n".join(prompts) + "\n"
 
     for d in cat["domains"]:
@@ -357,7 +381,7 @@ def bulk_files(cat):
             continue
         out = [f"> Source document for a Genie Code bulk import into the domain \"{path_name(d)}\". {len(pgs)} terms. Generated from catalog/pages by tools/catalog_tool.py; edit the YAML, not this file.\n"]
         for pg in pgs:
-            rel = ", ".join(f"{a['kind'].replace('_', ' ')} `{a['name']}`" for a in pg.get("related_assets") or []) or "none"
+            rel = ", ".join(f"{k} `{n}`" for k, n in (asset_ref(a, contracts, uc_catalog) for a in pg.get("related_assets") or [])) or "none"
             out += [f"\n# {pg['title']}\n",
                     f"Synonyms: {', '.join(pg.get('synonyms') or []) or 'none'}",
                     f"Description: {pg['description']}",
@@ -375,7 +399,12 @@ def bulk_files(cat):
               "- **Glossary terms (Pages): bulk import exists, in the UI.** Genie Code reads attached documents and proposes Pages for your review. The domain is not guessed: you name it in the conversation, so there is one prompt per domain in `02_genie_code_prompts.md`.",
               "- **The text is proposed, not copied.** Genie Code is a language model: it may reword or reformat. Compare every proposed Page with its source term before confirming. If you need the exact text, use `publish` (the API) instead.",
               "- **No sync back.** An edit made in the UI does not return to Git. Treat the YAML as the source and re-import (or `publish`) after changing it.",
-              "- The accepted file types are not stated in the documentation I read. These files are Markdown; if the attach step refuses them, say so and I will switch the format.\n",
+              "- **Markdown works as the file type.** Verified in the first import (`baseball_operations`, 3 terms): Genie Code read the attached file and proposed the Pages.",
+              f"- **Related assets are Unity Catalog names.** They are written as `{uc_catalog}.<schema>.<table>`. The first import used product ids (`fbl.`, `tix.`) which are not catalogs, and Genie Code had to guess the real tables.",
+              "- **The source file cannot be linked to a Page.** Page links accept tables, dashboards, notebooks, queries, Genie spaces, agents, Pages and http(s) URLs, not files or Volume files.",
+              "- **The owner is not carried over.** Genie Code cannot map a name such as `baseball_ops` to the numeric principal id Pages need. Set owners in the UI.",
+              "- **Publish the domain, not just the Pages.** A Page in an unpublished domain did not reach Genie One answers; after the domain was published it did (one before and after, observed in the first test).",
+              "- **Imported Pages came out Published** in the first import even though the prompt said drafts. The prompt now asks it to wait for your go-ahead and not to publish; check the state of every Page afterwards.\n",
               "## Order\n",
               "1. `01_domains.md`: create and publish the domains.",
               "2. `02_genie_code_prompts.md` with `pages/<domain>.md`: bulk import, one domain at a time, `data_platform` first.",
@@ -384,9 +413,9 @@ def bulk_files(cat):
     return files
 
 
-def bulk_export(cat, out):
+def bulk_export(cat, out, contracts, uc_catalog=UC_CATALOG):
     out = Path(out)
-    files = bulk_files(cat)
+    files = bulk_files(cat, contracts, uc_catalog)
     (out / "pages").mkdir(parents=True, exist_ok=True)
     for old in (out / "pages").glob("*.md"):
         if f"pages/{old.name}" not in files:
@@ -487,7 +516,7 @@ def main(argv=None):
     r = sub.add_parser("render"); r.add_argument("--out", default=str(ROOT / "docs" / "glossary"))
     t = sub.add_parser("tags-sql"); t.add_argument("--catalog", required=True)
     ta = sub.add_parser("tags-apply", help="run the tag SQL inside Databricks (tags only; needs a Spark session)"); ta.add_argument("--catalog", required=True)
-    be = sub.add_parser("bulk-export", help="write the domain setup sheet, one term file per domain and the Genie Code prompts for a UI bulk import"); be.add_argument("--out", default=str(ROOT / "docs" / "import"))
+    be = sub.add_parser("bulk-export", help="write the domain setup sheet, one term file per domain and the Genie Code prompts for a UI bulk import"); be.add_argument("--out", default=str(ROOT / "docs" / "import")); be.add_argument("--uc-catalog", default=UC_CATALOG, help="Unity Catalog catalog the related assets live in (default %(default)s)")
     p = sub.add_parser("publish")
     p.add_argument("--apply", action="store_true")
     p.add_argument("--publish-pages", action="store_true", help="publish pages marked published (default: create them as drafts)")
@@ -510,7 +539,11 @@ def main(argv=None):
         if any(sev == "error" for sev, _, _ in lint(cat, contracts)):
             print("lint errors: fix them first (python tools/catalog_tool.py lint)")
             return 1
-        print(f"wrote {bulk_export(cat, a.out)} files to {a.out}")
+        try:
+            print(f"wrote {bulk_export(cat, a.out, contracts, a.uc_catalog)} files to {a.out}")
+        except ValueError as e:
+            print(e)
+            return 1
         return 0
     if a.cmd == "tags-sql":
         print(tags_sql(cat, contracts, a.catalog))

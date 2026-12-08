@@ -2,6 +2,7 @@
 
     run_tool.py [--code-dir <folder holding lakehouse.zip>] generate  --out /Volumes/<cat>/bronze/landing/tix_generated --seed 7 --batches 6
     run_tool.py [--code-dir ...] stage     --src  /Volumes/<cat>/bronze/landing/tix_generated --dst /Volumes/<cat>/bronze/landing/tix --through 3
+    run_tool.py [--code-dir ...] drip      --catalog C --src <generated> --dst <landing/tix> --first 1 --last 6 --wait-minutes 2   (deliver batches one at a time and log each; Update 17)
     run_tool.py [--code-dir ...] check     /Volumes/<cat>/bronze/landing/tix_generated
     run_tool.py [--code-dir ...] identity  /Volumes/<cat>/bronze/landing/tix_generated
     run_tool.py [--code-dir ...] train     --catalog pipeline_mlb_dev [--model-dir /Volumes/<cat>/governance/pipeline/models]
@@ -19,7 +20,7 @@ Why one launcher: your Job already runs run_pipeline.py with lakehouse.zip. This
 import os
 import sys
 
-TOOLS = {"test": ("toolkit.run_tests", "main", "argv"), "verify": ("toolkit.verify_run", "main", "argv"), "probe": ("toolkit.probe_workspace", "main", "argv"), "governance": ("toolkit.governance_sql", "main", "argv"), "readiness": ("toolkit.ontology_readiness", "main", "argv"), "generate": ("toolkit.generate_tix_data", "main", "argv"), "stage": ("toolkit.stage_landing", "main", "argv"),
+TOOLS = {"test": ("toolkit.run_tests", "main", "argv"), "verify": ("toolkit.verify_run", "main", "argv"), "probe": ("toolkit.probe_workspace", "main", "argv"), "governance": ("toolkit.governance_sql", "main", "argv"), "readiness": ("toolkit.ontology_readiness", "main", "argv"), "generate": ("toolkit.generate_tix_data", "main", "argv"), "stage": ("toolkit.stage_landing", "main", "argv"), "drip": ("toolkit.drip_landing", "main", "argv"),
          "check": ("toolkit.check_tix_data", "main", "path"), "identity": ("toolkit.identity_reference", "run", "path"),
          "catalog": ("toolkit.catalog_tool", "main", "argv"), "train": ("toolkit.train_models", "main", "argv")}
 

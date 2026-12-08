@@ -45,11 +45,12 @@ def edit(path, old, new, count=1):
     path.write_bytes(b.replace(old, new, count).encode("utf-8"))
 
 
-def test_the_shipped_repo_has_no_gap_except_tables_not_yet_in_a_product_and_the_live_part_is_marked_not_run(repo):
+def test_the_shipped_repo_has_no_gap_and_the_live_part_is_marked_not_run(repo):
     f = run(repo)
     gaps = [x["check"] for x in f if x["status"] == R.GAP]
-    # Six tix gold tables are in no data product yet (found by the first live run). When they are assigned, this list becomes empty.
-    assert gaps in ([], ["every gold table and metric view belongs to a data product"]), gaps
+    # Update 15: the six tix gold tables the first live run found in no product are now in tix-customer-engagement (4) and tix-ml-features (2).
+    assert gaps == [], gaps
+    assert status(f, "belongs to a data product")[0] == R.OK
     assert status(f, "live checks")[0] == R.INFO
     assert sum(1 for x in f if x["status"] == R.OK) >= 8
 
@@ -201,3 +202,32 @@ def test_live_untagged_metric_views_get_the_recreated_every_run_hint(repo):
     rows = R.check_live(FakeSpark(t, c, tg), "cat", contracts, ("fbl", "tix"))
     row = [x for x in rows if x["check"] == "data_product tag present"][0]
     assert row["status"] == R.GAP and "after every pipeline run" in row["fix"]
+
+def _tix_job():
+    import yaml
+    return yaml.safe_load((PIPELINE / "resources" / "tix_platform.job.yml").read_text())["resources"]["jobs"]["tix_platform"]
+
+
+def test_job_runs_the_live_readiness_report_last_even_when_an_earlier_task_failed():
+    job = _tix_job()
+    tasks = {t["task_key"]: t for t in job["tasks"]}
+    assert "readiness" in tasks, "the Job needs a readiness task so drift is reported on every run"
+    t = tasks["readiness"]
+    assert [d["task_key"] for d in t["depends_on"]] == ["certify"], "it reports the state certify leaves, so it runs after certify"
+    assert t.get("run_if") == "ALL_DONE", "a report that is skipped when something failed is useless exactly when it is needed"
+    p = t["spark_python_task"]["parameters"]
+    assert "readiness" in p and "--live" in p and p[p.index("--catalog") + 1] == "pipeline_mlb_dev" and p[p.index("--product") + 1] == "fbl,tix"
+    assert "--strict" not in p, "the report must stay report-only: the Job's red/green is decided by the other tasks"
+    assert not [k for k, x in tasks.items() if "readiness" in {d["task_key"] for d in x.get("depends_on", [])}], "nothing may wait on the report"
+
+
+def test_the_job_wired_readiness_arguments_parse_and_the_report_never_fails():
+    out = []
+    rc = R.main(["--pipeline-root", str(PIPELINE), "--product", "fbl,tix", "--catalog", "pipeline_mlb_dev", "--live"], log=out.append)
+    assert rc == 0 and "READINESS" in "\n".join(out)
+
+
+def test_the_job_emails_on_failure():
+    n = _tix_job().get("email_notifications") or {}
+    assert n.get("on_failure") and all("@" in a for a in n["on_failure"]), "a failed run (rejects, closed gate, failed verify) must reach someone"
+

@@ -1,0 +1,155 @@
+# ONE-OFF Job (Update 17), variant C: the FULL task set (pipeline, verify, tag, governance, certify, readiness), no trigger and no schedule. Run it ONCE BY HAND,
+# at the end, after batch 6 has landed. It shows what the live Job does with the final data, and the flicker: the metric views are re-created by `pipeline`,
+# so their tags and certification vanish until `tag` and `certify` run. While it runs, query information_schema.table_tags every 20 to 30 seconds (see Phase 9).
+# The tasks are copied from resources/tix_platform.job.yml; a test checks they are identical. certify opens only if THIS run is the latest publisher of every
+# gold table and its verify rows pass, which should hold here because nothing else publishes (not proven).
+resources:
+  jobs:
+    tix_platform_incremental_pipeline_full:
+      name: tix-platform-incremental-pipeline-full
+      tasks:
+        - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_pipeline.py
+            parameters:
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --data-root
+              - /Volumes/pipeline_mlb_dev/bronze/landing
+              - --run-id
+              - "{{job.run_id}}"
+              - --contracts-dir
+              - "{{job.parameters.contracts_dir}}"
+              - --steps
+              - "{{job.parameters.steps}}"
+              - --stages
+              - "{{job.parameters.stages}}"
+              - --entities
+              - "{{job.parameters.entities}}"
+              - --plan-only
+              - "{{job.parameters.plan_only}}"
+              - --fail-on-rejects
+              - "{{job.parameters.fail_on_rejects}}"
+              - --product
+              - "{{job.parameters.product}}"
+          environment_key: Default
+        - task_key: verify
+          depends_on:
+            - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - verify
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --run-id
+              - "{{job.run_id}}"
+              - --product
+              - fbl,tix
+          environment_key: Default
+        - task_key: tag
+          depends_on:
+            - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - catalog
+              - --catalog-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/catalog
+              - --contracts
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/contracts
+              - tags-apply
+              - --catalog
+              - pipeline_mlb_dev
+          environment_key: Default
+        - task_key: governance
+          depends_on:
+            - task_key: tag
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - governance
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --apply
+          environment_key: Default
+        - task_key: certify
+          depends_on:
+            - task_key: tag
+            - task_key: governance
+            - task_key: verify
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - governance
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --certify
+              - --run-id
+              - "{{job.run_id}}"
+              - --apply
+          environment_key: Default
+        - task_key: readiness
+          depends_on:
+            - task_key: certify
+          run_if: ALL_DONE
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - readiness
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --catalog
+              - pipeline_mlb_dev
+              - --live
+          environment_key: Default
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      email_notifications:
+        on_failure:
+          - xharmon014@gmail.com
+      parameters:
+        - name: contracts_dir
+          default: /Volumes/pipeline_mlb_dev/governance/pipeline/contracts
+        - name: entities
+          default: all
+        - name: fail_on_rejects
+          default: "false"
+        - name: plan_only
+          default: "false"
+        - name: product
+          default: all
+        - name: stages
+          default: all
+        - name: steps
+          default: all
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+      performance_target: PERFORMANCE_OPTIMIZED

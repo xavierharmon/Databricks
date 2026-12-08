@@ -18,7 +18,7 @@ artifacts:
   - name: batting_facts
     description: Cleaned batting rows with team and player dimensions.
     versions:
-      - {version: 1.0.0, status: active, out: [{contractId: fbl.gold.fact_batting, version: 1.0.0}, {contractId: fbl.gold.dim_player, version: 1.0.0}, {contractId: fbl.gold.dim_team, version: 1.0.0}]}
+      - {version: 1.0.0, status: active, out: [{contractId: fbl.gold.fact_batting, version: 1.0.0}, {contractId: fbl.gold.dim_player, version: 1.0.1}, {contractId: fbl.gold.dim_team, version: 1.0.1}]}
   - name: batting_metrics
     description: Governed batting metrics for analysts and Genie.
     versions:

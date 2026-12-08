@@ -3,7 +3,7 @@ apiVersion: v3.1.0
 kind: DataContract
 id: fbl.gold.dim_player
 name: FBL dim_player (gold)
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: baseball_operations
 dataProduct: fbl
@@ -68,7 +68,7 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: first_name + last_name
+    description: 'The player''s full name, written as given name, a space, then family name.'
   - name: birth_date
     logicalType: date
     physicalType: DATE
@@ -112,7 +112,7 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: 'Gold guarantee: never NULL; the label ''None'' means not provided.'
+    description: 'The player''s nickname. The text ''None'' means no nickname is recorded for the player; the value is never empty.'
   quality:
   - metric: rowCount
     mustBeGreaterThan: 0

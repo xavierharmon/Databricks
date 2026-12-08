@@ -6,7 +6,7 @@
 Synonyms: closed order
 Description: An order whose net captured payments have reached 80 percent of its total.
 Owner: sales_ops
-Related assets: metric view `tix.semantic.mv_installments`
+Related assets: view `pipeline_mlb_dev.semantic.mv_installments`
 
 ## Definition
 An order is closed when net captured money (captures minus refunds and chargebacks) is at least 80 percent of the order total. The test is by amount, in whole cents, not by counting payments.
@@ -29,7 +29,7 @@ First-closed is the time the threshold was first reached and is never erased. Cl
 Synonyms: none
 Description: An order paid in 5 to 10 equal installments.
 Owner: sales_ops
-Related assets: contract `tix.silver.order_plan`
+Related assets: table `pipeline_mlb_dev.silver.tix_order_plan`
 
 ## Definition
 A plan splits the order total into equal payments; the last payment absorbs any leftover cents. Payments are due at a fixed interval, and a failed payment can be retried once.

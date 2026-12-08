@@ -6,7 +6,7 @@
 Synonyms: none
 Description: A written agreement about a dataset: its columns, rules, owner and promises.
 Owner: data_governance
-Related assets: contract `fbl.silver.team`
+Related assets: table `pipeline_mlb_dev.silver.fbl_team`
 
 ## Definition
 A data contract (Open Data Contract Standard) is a YAML file the pipeline reads on every run. It lists the columns and types, the quality rules and what happens to rows that break them, and who owns the data. The pipeline's behaviour is generated from it.

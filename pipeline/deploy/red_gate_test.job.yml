@@ -1,0 +1,60 @@
+# ONE-OFF Job (Update 16): proves in your workspace that a CLOSED certification gate makes a task RED, that the `readiness` task still runs afterwards
+# (run_if ALL_DONE), and (if you have set it) that the failure e-mail arrives. Kept out of resources/ on purpose, like workspace_test.job.yml: it is pasted by hand
+# (Jobs > Create job > menu > Edit as YAML > paste what is under `resources:`) and deleted when you are done. Nothing is deployed from here.
+# What it changes: `certify_red` runs governance with --apply, so it (re)writes the table and column comments, which is idempotent and harmless. With a closed gate it
+# certifies NOTHING. With an open gate (only if you give it a run id that really is open) it WOULD certify the 19 objects, exactly like the real certify task.
+# Run it with the parameter test_run_id set to: (1) the default, a run id that never existed; (2) an older real run id (see docs/WORKSPACE_TEST_PLAN.md Phase 8).
+resources:
+  jobs:
+    tix_platform_red_gate_test:
+      name: tix-platform-red-gate-test
+      tasks:
+        - task_key: certify_red
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - governance
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --certify
+              - --run-id
+              - "{{job.parameters.test_run_id}}"
+              - --apply
+          environment_key: Default
+        - task_key: readiness_after_red
+          depends_on:
+            - task_key: certify_red
+          run_if: ALL_DONE
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - readiness
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --catalog
+              - pipeline_mlb_dev
+              - --live
+          environment_key: Default
+      email_notifications:
+        on_failure:
+          - xharmon014@gmail.com
+      queue:
+        enabled: true
+      parameters:
+        - name: test_run_id
+          default: "0000000000"
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+      performance_target: PERFORMANCE_OPTIMIZED

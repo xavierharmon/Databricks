@@ -3,7 +3,7 @@ apiVersion: v3.1.0
 kind: DataContract
 id: fbl.gold.dim_team
 name: FBL dim_team (gold)
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: baseball_operations
 dataProduct: fbl
@@ -88,7 +88,7 @@ schema:
     logicalType: string
     physicalType: STRING
     required: true
-    description: 'Team mascot. Gold guarantee: never NULL; the label ''None'' means not provided.'
+    description: 'Name of the team mascot. The text ''None'' means no mascot is recorded for the team; the value is never empty.'
   quality:
   - metric: rowCount
     mustBeGreaterThan: 0

@@ -60,8 +60,14 @@ def build_statements(contracts, catalog, products=PRODUCTS, certify=False):
     return out, skipped
 
 
-def certification_gate(spark, catalog, run_id):
-    """(ok, why). Certify only a run whose verification ran and fully passed."""
+def certification_gate(spark, catalog, run_id, gold_tables=None):
+    """(ok, why). Certify only a run whose verification ran and fully passed, and (Update 16) that is still the LATEST publisher of every gold table.
+
+    Why the second rule: verification vouches for the gold tables as that run left them. If another run (a test Job, a manual re-run) re-published
+    gold afterwards, the tables are no longer what the verification saw, and certifying with the old run id would vouch for something unchecked.
+    `gold_tables` = physical names as logged in governance.gold_publish_log (for example "gold.tix_dim_event"). None skips the publisher check
+    (kept so older callers still work); main() always passes the list.
+    """
     if not run_id:
         return False, "--certify needs --run-id: the run whose verification vouches for these tables"
     try:
@@ -73,7 +79,24 @@ def certification_gate(spark, catalog, run_id):
     failed = [r.check_id for r in rows if not r.passed]
     if failed:
         return False, f"verification for run {run_id} has failing checks: {failed[:5]}"
-    return True, f"{len(rows)} verification checks passed for run {run_id}"
+    note = ""
+    if gold_tables:
+        try:
+            log_rows = spark.table(f"{catalog}.governance.gold_publish_log").collect()
+        except Exception as e:  # noqa: BLE001
+            return False, f"cannot read governance.gold_publish_log: {str(e)[:120]}"
+        wanted, last = set(gold_tables), {}
+        for r in log_rows:
+            if r.table_name in wanted and (r.table_name not in last or r.published_at >= last[r.table_name][1]):
+                last[r.table_name] = (str(r.run_id), r.published_at)
+        never = sorted(t for t in wanted if t not in last)
+        other = sorted(f"{t} (last published by run {v[0]})" for t, v in last.items() if v[0] != str(run_id))
+        if never or other:
+            bits = ([f"never logged: {never[:5]}"] if never else []) + ([f"re-published by another run: {other[:3]}"] if other else [])
+            return False, (f"run {run_id} is not the latest publisher of every gold table ({'; '.join(bits)}): its verification no longer describes what is in gold. "
+                           f"Run the whole Job again, or certify the run that published last")
+        note = f"; run {run_id} is the latest publisher of all {len(wanted)} gold tables"
+    return True, f"{len(rows)} verification checks passed for run {run_id}{note}"
 
 
 def apply(spark, statements, log=print):
@@ -107,7 +130,10 @@ def _take(argv, name, default=None, flag=False):
     return False if flag else default
 
 
-def main(argv, log=print):
+def main(argv, log=print, spark=None):
+    """Exit code: 0 normally; 1 when --certify --apply was asked for and the gate is CLOSED, so a certify task that certified nothing is RED, not green.
+    (Update 14: it used to exit 0, so a closed gate looked like a success in the Job.) Comments are still applied, because they do not depend on the gate.
+    `spark` is injectable so a test can run this without Databricks."""
     argv = list(argv)
     catalog, root, run_id = _take(argv, "--catalog"), _take(argv, "--pipeline-root"), _take(argv, "--run-id")
     products = tuple(p for p in (_take(argv, "--product", "fbl,tix") or "").split(",") if p)
@@ -116,17 +142,19 @@ def main(argv, log=print):
         raise SystemExit("usage: run_tool.py governance --catalog C --pipeline-root R [--product fbl,tix] [--apply] [--certify --run-id ID]")
     from lakehouse.contract_store import load_contracts
     contracts = load_contracts(os.path.join(root, "contracts"))
-    spark = None
-    if do_apply or certify:
+    gate_closed = False
+    if spark is None and (do_apply or certify):
         from pyspark.sql import SparkSession
         spark = SparkSession.builder.getOrCreate()
         if catalog != "spark_catalog":
             spark.sql(f"USE CATALOG {catalog}")
     if certify:
-        ok, why = certification_gate(spark, catalog, run_id)
+        gold_tables = [main_object(c)["physicalName"] for p in products for c in contracts.layer("gold", p)]
+        ok, why = certification_gate(spark, catalog, run_id, gold_tables)
         log(f"certification gate: {'open' if ok else 'CLOSED'}: {why}")
         if not ok:
-            log("not certifying; comments are still handled below")
+            gate_closed = True
+            log("*** CERTIFICATION NOT APPLIED: the gate is CLOSED (reason above). No table or view was certified. Comments are still handled below. ***")
             certify = False
     statements, skipped = build_statements(contracts, catalog, products, certify)
     counts = {}
@@ -138,9 +166,14 @@ def main(argv, log=print):
         log("DRY RUN (add --apply to run it). The SQL:")
         for _, sql in statements:
             log(sql + ";")
+        if gate_closed:
+            log("DRY RUN with a CLOSED gate: with --apply this run would certify nothing and FAIL (exit 1).")
         return 0
     ok, failed = apply(spark, statements, log)
     log(f"applied {ok} statements, {len(failed)} skipped")
+    if gate_closed:
+        log("*** FAILING ON PURPOSE: certification was requested with --apply but the gate is closed, so nothing was certified. ***")
+        return 1
     return 0
 
 

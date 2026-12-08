@@ -6,7 +6,7 @@
 Synonyms: AVG, BA
 Description: Hits divided by at bats, always computed from summed hits and summed at bats.
 Owner: baseball_ops
-Related assets: metric view `fbl.semantic.mv_fbl_batting`
+Related assets: view `pipeline_mlb_dev.semantic.mv_fbl_batting`
 
 ## Definition
 Batting average is total hits divided by total at bats.
@@ -22,7 +22,7 @@ Walks and sacrifices are not at bats. A group with no at bats returns no value r
 Synonyms: none
 Description: A franchise in the Fictional Baseball League, also the home or away side of a baseball event in the ticketing domain.
 Owner: baseball_ops
-Related assets: contract `fbl.gold.dim_team`, contract `tix.silver.event_participant`
+Related assets: table `pipeline_mlb_dev.gold.fbl_dim_team`, table `pipeline_mlb_dev.silver.tix_event_participant`
 
 ## Definition
 A team is one franchise with a stable team id (T01 to T08 are the valid ones in the sample data). League is North or South.
@@ -35,7 +35,7 @@ Ticketed baseball events use the same team ids as participants, so ticket sales 
 Synonyms: OPS
 Description: On-base percentage plus slugging percentage, approximated because the league data lacks hit-by-pitch and sacrifice flies.
 Owner: baseball_ops
-Related assets: metric view `fbl.semantic.mv_fbl_batting`
+Related assets: view `pipeline_mlb_dev.semantic.mv_fbl_batting`
 
 ## Definition
 OPS is on-base percentage plus slugging percentage.
