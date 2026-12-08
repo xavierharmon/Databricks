@@ -17,8 +17,10 @@ import pytest
 
 PIPELINE = Path(__file__).resolve().parent.parent
 TOOLS = PIPELINE / "tools"
-if not (TOOLS / "drip_landing.py").exists():
-    pytest.skip("tools/ is not present in this folder", allow_module_level=True)
+if not (TOOLS / "drip_landing.py").exists() or not (PIPELINE / "lakehouse").is_dir():
+    # Tier B runs these tests from the synced Volume, where tools/ may be present but the code lives inside lakehouse.zip and conftest does NOT put tools/ on sys.path
+    # (it does so only for a repo checkout, marked by the lakehouse/ folder). Importing drip_landing there failed the whole Job run in Update 17.
+    pytest.skip("not a repo checkout: tools/ is not importable here", allow_module_level=True)
 
 import drip_landing as D          # noqa: E402  (conftest puts tools/ on sys.path)
 import stage_landing as S         # noqa: E402
