@@ -24,7 +24,6 @@ run_tool.py              launcher for the helper tools: test, verify, probe, gen
 lakehouse/               the runner: plan, governance plumbing, one script per layer (stages/)
 src/lib/                 shared engine: contracts, contract checks, DQ engine, policy, publish guard, test log
 contracts/               ODCS contracts: source/ silver/ gold/ semantic/ (fbl) and tix/ (source silver gold semantic)
-contracts_reference/     the FBL answer key for the lab handbook
 policy/                  per-environment data-quality action overrides
 transforms/gold/         one SELECT per gold table;  transforms/audits/  whole-table SQL audits
 sql/fbl/metric_views/    FBL metric views;  sql/tix/metric_views/  tix metric views
@@ -33,8 +32,8 @@ app/                     read-only Streamlit "Ticket analytics" Databricks App
 data/fbl/                the shipped FBL CSVs (the fixture)
 tools/                   contract_tool, sync_to_volume, catalog_tool, governance_sql, probe_workspace, verify_run, run_tests, generators
 tests/                   Tier A (no Spark), Tier B (Spark), slow tier (full fbl+tix run); golden numbers in tests/golden/
-docs/                    RUNBOOK, PROJECT_CHANGES, DATA_CONTRACTS, the Script Runner Lab Handbook
-databricks.yml, resources/   an Asset Bundle for the older notebook-era Jobs (see "Older routes")
+docs/                    RUNBOOK, PROJECT_CHANGES, DATA_CONTRACTS, test plans and labs (the handbook will live in docs/handbook/)
+databricks.yml, resources/   the Asset Bundle and the exported `tix-platform` Job (read the header of the Job file before deploying)
 ```
 
 ## Daily commands (Windows PowerShell, Python only; no Spark needed)
@@ -55,17 +54,18 @@ A Databricks Job (`tix-platform`, a Python script task per step, created in the 
 tag / train_model / verify. Parameters for each task are in `docs/RUNBOOK.md` section 5.4. The key numbers a healthy run must produce are in the RUNBOOK
 and in `tests/golden/golden.json` (FBL: 46 rejected rows, gold 8/31/53; tix seed 7: 2,319 ledger rows, total earnings 29,958.81).
 
+## First-time setup that is NOT automated
+
+The Job's `deliver` task stages the tix files only. The FBL source files are uploaded by hand, once, from `data/fbl/` into the landing Volume,
+one folder per entity: `/Volumes/pipeline_mlb_dev/bronze/landing/fbl/teams/teams.csv`, `.../fbl/players/players.csv`, `.../fbl/batting/batting.csv`.
+The catalog, its schemas and the two Volumes (`governance.pipeline`, `bronze.landing`) are also created by hand (`sql/01_setup_catalog.sql` has the
+first statements; it is older and also creates a table the runner no longer uses).
+
 ## Learn
 
-`docs/Script_Runner_Lab_Handbook.pdf` (Markdown source in `docs/script_runner_handbook_md/`) builds the pipeline one entity at a time, and each lab ends
-with "break it on purpose". `docs/DATA_CONTRACTS.md` explains the contract format.
-
-## Older routes (kept, partly retired)
-
-* **FBL notebooks** (`src/notebooks/`, `resources/fbl_dq_pipeline.job.yml`, `docs/DQ_PIPELINE.md`): still works; its engine is `src/lib/fbl_pipeline.py`.
-* **Lahman notebooks** (`src/notebooks/0*.py`, `resources/mlb_pipeline.job.yml`, `sql/metric_views/`, `sql/gold/`, `sql/governance/`): the original real-MLB route.
-  **It does not run as shipped**: the Lahman CSVs (`data/lahman/`) and the silver SQL (`sql/silver/`) are not in this repo. Only its metric view definitions and
-  semantic contracts remain. Treat it as reference, or restore those files from git history if you want it back.
+`docs/DATA_CONTRACTS.md` explains the contract format. A handbook that walks the Job task by task is being written in `docs/handbook/` (chapters 0 and 1 exist: how to use it, and the whole system with one row's journey).
+Hands-on labs for DQX, Genie Agents with benchmarks, and a "which tool catches which mistake" matrix are in `docs/labs/` (start with `docs/labs/README.md`). They are not part of the Job and are never synced.
+The notebook-era route (single notebooks, Lahman SQL, the lab handbook) was removed in Update 19; it is in `Databricks_19_removed.zip` and in git history.
 
 ## Data license
-Lahman / Chadwick Bureau Baseball Databank (the original route) is CC BY-SA 3.0. The FBL and tix data are synthetic.
+Lahman / Chadwick Bureau Baseball Databank (only its metric view definitions and semantic contracts remain) is CC BY-SA 3.0. The FBL and tix data are synthetic.

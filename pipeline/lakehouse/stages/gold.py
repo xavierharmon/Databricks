@@ -13,6 +13,7 @@ from datetime import datetime
 
 from lakehouse.errors import StageFailure
 from lakehouse.governance import append, stats_df
+from lib.comments import contract_column_comments, describe, publish_with_comments
 from lib.contract_checks import raise_if_broken, schema_conformance, write_results
 from lib.contracts import cprops, main_object
 from lib.dq_engine import RESULTS_DDL, apply_rules, load_rules, raise_if_failed
@@ -115,13 +116,15 @@ def publish(ctx):
     for gc in todo:
         entity = cprops(main_object(gc))["entity"]
         physical = main_object(gc)["physicalName"]
-        df = spark.table(stage_table(physical))
-        df.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(physical)
+        # Update 18: a replace takes its column comments from the incoming data and the staging tables have none, so every publish used to wipe them until the
+        # `governance` task ran. The contract's comments are attached to the DataFrame being published (src/lib/comments.py), then read back and repaired if needed.
+        columns, _ = contract_column_comments(main_object(gc))
+        c = publish_with_comments(spark, stage_table(physical), physical, columns, log=ctx.log)
         n = spark.table(physical).count()
         PG.log_publish(spark, ctx.run_id, physical, n)           # one row per table: a crash part-way is then visible (tools/verify_run.py)
         append(stats_df(spark, dict(run_id=ctx.run_id, layer="gold", table_name=entity, rows_in=n, rows_deduped=0,
                                     rows_standardized=0, rows_warned=0, rows_rejected=0, rows_out=n)), "governance.dq_table_stats")
-        ctx.log(f"  published {physical}: {n} rows")
+        ctx.log(f"  published {physical}: {n} rows; {describe(c)}")
 
 
 def main(argv=None, spark=None):

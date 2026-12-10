@@ -1,6 +1,6 @@
 """Rules-driven data-quality engine (PySpark).
 
-A RULE is one row of governance.dq_rules (source: data/dq/dq_rules.csv):
+A RULE is one row of governance.dq_rules (compiled from the contracts' quality sections):
   rule_id, layer, table_name, rule_type, columns, expression, action, description, owner, active
 
 rule_type    what it checks (a row VIOLATES the rule when...)
@@ -26,8 +26,6 @@ action       what happens to violating rows
 Conventions: the DataFrame has `_row_id` (unique per row) and optionally `_raw` (JSON of the original bronze row).
 Columns starting with "_" are metadata, never checked as data.
 """
-import csv
-import io
 from functools import reduce
 
 from pyspark.sql import DataFrame, SparkSession, Window, functions as F
@@ -51,12 +49,6 @@ class DQFailure(Exception):
 
 
 # --------------------------------------------------------------------------- rules
-def parse_rules_csv(text: str) -> list:
-    rules = [{k: (v or "").strip() for k, v in row.items()} for row in csv.DictReader(io.StringIO(text))]
-    validate_rules(rules)
-    return rules
-
-
 def validate_rules(rules: list):
     seen = set()
     for r in rules:

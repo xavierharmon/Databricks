@@ -51,31 +51,30 @@ schema:
 ## How the pipeline consumes a contract
 
 ```
-contracts/*.yaml --lint--> contracts_bundle.json --upload--> Volume
-   --stage "contracts"--> governance.data_contracts (registry)  +  governance.dq_rules (compiled rules)
-        bronze stage : expected columns, landing folder  <- source contract; then schema conformance
-        silver stage : typing SELECT generated from the silver + source contracts; rules from dq_rules; conformance
-        gold stage   : assertions from dq_rules; reconciliation target; conformance
+contracts/**/*.yaml --lint--> sync_to_volume --copy (prune)--> <Volume>/contracts/
+   run start: load_contracts(<contracts_dir>) reads the YAML folder       (lakehouse/contract_store.py)
+   step "contracts": lint, record in governance.data_contracts + data_contracts_history, compile the quality
+                     rules into governance.dq_rules                       (lakehouse/governance.py publish_contracts)
+        bronze stage : expected columns and landing folder from the source contract; then schema conformance
+        silver stage : typing SELECT generated from the silver + source contracts; the rules are read from governance.dq_rules
+        gold stage   : gold contract, assertions, reconciliation target; conformance
         semantic stage: creates the metric views, then interface + tests + SLA from the semantic contract
 ```
-Stages read the **registry in Databricks**, not files in git, so what runs is exactly what was published and versioned
-(`governance.data_contracts_history` keeps every version by checksum). If nothing is published a stage falls back to its built-in definition and says so in the log.
+Two different things read the contracts, and it helps to keep them apart. The stages **load the YAML files from the contracts folder** at the start of each stage
+(the Job passes `--contracts-dir`, default `/Volumes/pipeline_mlb_dev/governance/pipeline/contracts`). The `contracts` step **publishes** what it loaded: it records the
+version and checksum of every contract (`governance.data_contracts_history` keeps each one by checksum) and compiles the quality rules into `governance.dq_rules`,
+which the silver stage reads. So the registry is the audit record of what governed a run, and the rule table is derived from the same files. `[code]`
 
-## Manual movement (what to do now)
+## How a contract change reaches a run
 
-1. **Edit** a contract in `contracts/`. If it changes behaviour, bump `version`.
-2. **Check it** on your computer: `python tools/contract_tool.py lint` (needs `pip install pyyaml`).
-3. **Bundle it:** `python tools/contract_tool.py bundle`. This writes `contracts_bundle.json`: every contract plus the metric view SQL they point at, in one file. Databricks does not need PyYAML to read it.
-4. **Upload it** to the Volume: Catalog > `<catalog>` > `bronze` > `landing` > create folders `fbl/contracts/` > upload `contracts_bundle.json` there. (Path: `/Volumes/<catalog>/bronze/landing/fbl/contracts/contracts_bundle.json`.)
-5. **Publish it:** run the notebook with `stage = contracts` (or the Job). It lints again, writes the registry, and compiles the rules.
-6. **Confirm:** `SELECT * FROM governance.v_contract_status;` shows the new version and load time.
+1. **Edit** a contract in `contracts/` (for the tix contracts, edit `tools/tix_spec_ledger.py` or `tools/tix_gold_descriptions.py` and run `tools/build_tix_contracts.py`, because those files are generated). If the change alters behaviour, bump `version`.
+2. **Check it** on your computer: `py tools\contract_tool.py lint` (needs `pip install pyyaml`), and `py tools\contract_tool.py diff --git-ref origin/main` to see whether the change is breaking without a major bump.
+3. **Sync it:** `py tools\sync_to_volume.py` (or the `sync_to_volume` task of the Job). It lints first, and nothing is copied if lint fails. The contracts folder is pruned, so the Volume matches the repo exactly.
+4. **Run the Job.** The `pipeline` task loads the new files and the `contracts` step publishes them.
+5. **Confirm:** `SELECT * FROM governance.v_contract_status;` shows the new version and load time.
 
-You can also upload the YAML files themselves instead of the bundle (needs PyYAML on the cluster), or skip uploading entirely: the notebook carries a built-in copy of the contracts as of the day it was built (`python tools/build_fbl_notebook.py` refreshes it). An uploaded bundle always wins over the built-in copy.
-
-## Automated movement
-
-There is no automation: contracts reach the Volume with `python tools/sync_to_volume.py`, which lints first. To check a change against the last version by hand, run
-`contract_tool.py diff --git-ref origin/<base>` (it blocks breaking changes made without a major version bump).
+There is no bundle file and no manual upload. (An earlier route bundled the contracts into one JSON file and uploaded it by hand; that route was removed in Update 19.)
+To check a change against the last version by hand, run `contract_tool.py diff --git-ref origin/<base>` (it blocks breaking changes made without a major version bump).
 
 ## Semantic contracts for consumers
 
@@ -113,7 +112,7 @@ SELECT contract_id, version, loaded_at FROM governance.data_contracts_history OR
 ## Try these
 1. Add a column to a source CSV and see the source contract's schema check warn about an undeclared column.
 2. Make a gold column `string` in the contract: the conformance check fails the run.
-3. Change a rule's `action` in a silver contract, bump the version, re-bundle, upload, and watch row counts change.
+3. Change a rule's `action` in a silver contract, bump the version, sync, run the Job, and watch row counts change.
 4. Tighten `SEM-FBLR-004` to an error and watch the run fail on P027; then promote PLR-008 to `quarantine` and fix the answer key.
 5. Rename a measure in a metric view and run `lint`, then `diff`.
 6. Add a new consumer-facing measure, `stamp`, bump the minor version, and confirm the diff calls it non-breaking.

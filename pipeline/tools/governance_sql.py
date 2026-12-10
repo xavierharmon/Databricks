@@ -3,16 +3,17 @@
     run_tool.py --code-dir <.../code> governance --catalog pipeline_mlb_dev --pipeline-root /Volumes/pipeline_mlb_dev/governance/pipeline \\
         --product fbl,tix [--apply] [--certify --run-id {{job.run_id}}]
 
-Why this exists: sql/governance/*.sql comments, tags, grants and certifies the OLD Lahman tables (gold.dim_player, gold.fact_batting_season ...) and runs only in the
-notebook-era Job. Nothing touched gold.fbl_* or gold.tix_*. Genie and the catalog read comments and certification, so those tables were invisible to them.
+Why this exists: the older governance SQL (removed in Update 19) commented, tagged, granted and certified the OLD Lahman tables (gold.dim_player, gold.fact_batting_season ...)
+and ran only in the notebook-era Job. Nothing touched gold.fbl_* or gold.tix_*. Genie and the catalog read comments and certification, so those tables were invisible to them.
 
 What it does, and why this way:
   * Comments come FROM THE CONTRACTS (the single source of truth): the table comment is the contract's purpose; a column comment is the column's description.
     Descriptions that merely repeat the column name ("customer id" for customer_id) say nothing, so they are SKIPPED and counted, not written.
     Fill them in the contracts and the next run writes them. Metric views carry their own comments inside their YAML, so only their certification is handled here.
   * Default is a DRY RUN that prints the SQL. --apply runs it. One failing statement is reported and skipped; it never stops the rest or fails the Job.
-  * Run it AFTER every gold publish, not once: gold-publish rewrites each table with overwrite + overwriteSchema, and whether Delta keeps comments through that
-    is not verified (the `probe` tool has a line for it). Re-applying is idempotent.
+  * Run it AFTER every gold publish. Update 18: the publish itself now carries the contract's column comments through the overwrite (src/lib/comments.py), because
+    a replace wiped them (shown in the workspace 2026-12-08). This task is still the writer of TABLE comments and the safety net for column comments, and re-applying is
+    harmless. Each COMMENT ON COLUMN is still one Delta commit even when the text is unchanged (about 13 per table per run): history noise, not a fault.
   * --certify is GATED: it refuses unless the given --run-id has verification rows (governance.run_verification) and every one of them passed. A certified tag
     is a statement that "this came from a run that passed its checks"; without the gate it would only be a label.
   * Needs ASSIGN on the governed tag system.certification_status for --certify. The tag syntax follows the Databricks docs and has not been run in this workspace.
@@ -20,21 +21,11 @@ What it does, and why this way:
 import os
 import sys
 
+from lib.comments import is_placeholder, sql_str   # noqa: F401  (shared with the gold publish; re-exported here)
 from lib.contracts import cprops, main_object
 
 PRODUCTS = ("fbl", "tix")
 TAG = "`system.certification_status` = `certified`"
-
-
-def sql_str(text: str) -> str:
-    """A Spark SQL string literal. Backslash escapes, NOT a doubled quote: in Spark SQL 'It''s' is two adjacent literals and silently becomes 'Its'."""
-    return "'" + str(text).replace("\\", "\\\\").replace("'", "\\'").replace("\r", " ").replace("\n", " ") + "'"
-
-
-def is_placeholder(column: str, description: str) -> bool:
-    """True when a description just restates the column name, so writing it as a comment would add nothing."""
-    d = " ".join(str(description or "").lower().replace("_", " ").replace(".", " ").split())
-    return d == "" or d == " ".join(column.lower().replace("_", " ").split())
 
 
 def build_statements(contracts, catalog, products=PRODUCTS, certify=False):

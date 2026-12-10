@@ -13,7 +13,6 @@ Contract layers (customProperties.layer):
 
 Runtime flow:  YAML (git) -> lint -> bundle JSON  -> publish to governance.data_contracts -> pipeline reads the registry.
 """
-import glob
 import hashlib
 import json
 import os
@@ -40,47 +39,12 @@ STRICTNESS = {"fail": 4, "quarantine": 3, "dedupe": 2, "standardize": 1, "warn":
 # --------------------------------------------------------------------------- loading
 def parse_yaml(text: str) -> dict:
     if yaml is None:
-        raise ImportError("PyYAML is not installed. In a notebook run `%pip install pyyaml`, or upload the JSON bundle "
-                          "(python tools/contract_tool.py bundle) instead of the YAML files.")
+        raise ImportError("PyYAML is not installed. Run `pip install pyyaml` (it ships in the Databricks serverless base environment).")
     return yaml.safe_load(text)
 
 
 def checksum(contract: dict) -> str:
     return hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()[:16]
-
-
-def make_bundle(contracts: list, definitions: dict = None) -> dict:
-    """One JSON file holding every contract plus the metric-view SQL they point at: the easiest thing to upload by hand."""
-    return {"bundleVersion": 1, "contracts": [{"id": c["id"], "checksum": checksum(c), "contract": c} for c in contracts],
-            "definitions": definitions or {}}
-
-
-def discover_contracts(directory: str):
-    """Find contracts in a folder (e.g. a Volume): contracts_bundle.json wins; otherwise *.yaml files (needs PyYAML).
-    Returns (contracts, definitions {basename: sql text}, origin) or None if nothing is there."""
-    bpath = os.path.join(directory, "contracts_bundle.json")
-    if os.path.exists(bpath):
-        with open(bpath) as fh:
-            b = json.load(fh)
-        return contracts_from_bundle(b), b.get("definitions", {}), f"bundle {bpath}"
-    files = sorted(glob.glob(os.path.join(directory, "**", "*.y*ml"), recursive=True))
-    if not files:
-        return None
-    contracts = []
-    for f in files:
-        with open(f) as fh:
-            contracts.append(parse_yaml(fh.read()))
-    defs = {}
-    for f in glob.glob(os.path.join(directory, "**", "definitions", "*.sql"), recursive=True):
-        with open(f) as fh:
-            defs[os.path.basename(f)] = fh.read()
-    return contracts, defs, f"{len(files)} yaml files in {directory}"
-
-
-def contracts_from_bundle(bundle) -> list:
-    if isinstance(bundle, str):
-        bundle = json.loads(bundle)
-    return [b["contract"] for b in bundle["contracts"]]
 
 
 def cprops(obj: dict) -> dict:

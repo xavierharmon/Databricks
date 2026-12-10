@@ -19,7 +19,7 @@ include:
 # Authentication is NOT stored here. Locally: `databricks auth login --host <url>`.
 # For an unattended run use DATABRICKS_HOST / DATABRICKS_CLIENT_ID / DATABRICKS_CLIENT_SECRET env vars (a service principal).
 #
-# NOTE: resources/ holds the two NOTEBOOK-era Jobs and tix_platform.job.yml (the script-runner Job, exported from the UI). Read the header of that file before deploying.
+# NOTE: resources/ holds tix_platform.job.yml (the script-runner Job, exported from the UI). Read the header of that file before deploying.
 # Catalog names: dev is the catalog you really use. staging and prod are NOT provisioned anywhere yet; their names follow the same
 # pattern so nothing silently points at the old Lahman-era catalogs (mlb_stg, mlb_prod). Rename them when you create them.
 targets:

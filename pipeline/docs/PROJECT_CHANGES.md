@@ -19,8 +19,136 @@ At the start of each working session attach your latest zip: the update is built
 
 ---
 
+## Update 21: 2026-12-10. Labs: DQX, Genie Agents and benchmarks, and a catch matrix (no pipeline change)
+This zip is Update 20 plus `docs/labs/` and two test files. Apply it instead of 20. **No pipeline code, contract, transform, SQL view, Job or sync setting changed.**
+
+**Why.** Two tools are on the table that are not part of the pipeline: DQX (a Databricks Labs library that can read our ODCS contracts) and Genie Agents with benchmarks (a way to test how Genie interprets a question). The labs let you learn each one separately, then together, with predictions first and evidence pasted back.
+
+**What changed.** 26 files added, 2 changed, 0 removed. 250 real files after (224 before).
+* Added `docs/labs/`: `README.md`, `DQX_LAB.md`, `GENIE_AGENTS_LAB.md`, `CATCH_MATRIX_LAB.md`; `dqx/` notebooks D0 to D7; `genie/questions.csv` (59 questions in 28 groups), `genie/G2_gold_vs_measure.py`, `genie/G6_eval_api_and_log.py`, `genie/Genie_benchmarks_primer.md`; `catch_matrix/` J0 to J5 and J9 (SQL notebooks).
+* Added `tests/test_labs.py` (16 tests, no Spark), `tests/test_labs_spark.py` (1 test, local Spark, a few seconds) and `tests/test_no_secrets.py` (13 tests, no Spark): **a repo-wide guard that fails if any file under the repository root contains token-shaped text** (Databricks personal access tokens, JWTs, bearer headers, AWS, GitHub, Slack and sk- keys, private keys, and quoted literals assigned to names like token, secret, password, api_key). It never prints the matched value, reads from the environment are allowed, and every pattern has a planted-secret test. A first draft of `test_labs.py` carried a made-up `dapi...` string to test its own guard; it is now built at run time, so no token-shaped text exists anywhere in the zip.
+* Changed `README.md` (one line in Learn, CRLF kept) and this file.
+
+**Safety design.** The labs are not shipped, collected or run by anything. `deploy/sync.yml` has no entry that ships `docs/` and none whose destination is `lab`, the Volume folder the notebooks use, so a sync never copies the labs or prunes their files. Every SQL file writes only inside the scratch schema `pipeline_mlb_dev.zz_lab`; `J9_cleanup.sql` drops it. The notebooks only read real tables. `tests/test_labs.py` enforces all of this, and also checks the question set (reference SQL must not use `MEASURE()`, must name real gold tables, must have the promised columns; the invented-term question must exist; a core question must not be in the exam set) and that notebooks and documents agree.
+
+**Checks.**
+| Check | Result |
+|---|---|
+| `pytest -m "not spark"` | 198 passed, 1 skipped (streamlit is not installed in the sandbox); that is Update 20's count plus 29 (16 lab tests, 13 secret-scan tests) |
+| `tests/test_labs_spark.py` | 1 passed (all 23 reference SQL groups run against empty tables built from the real gold contracts and return the promised columns) |
+| Break-it-on-purpose | The secret scan: each of its 9 pattern kinds has a planted-secret test, and three patterns were switched off one at a time (each made tests fail). The labs: 14 damaged copies are each reported. 6 guard conditions were also disabled one at a time in the test file (the zz_lab write check, the MEASURE check, the sync check, the token check, the duplicate id check and the duplicate question check) and each made at least one test fail. The first version of the SQL guard was wrong (it checked the verb, not the target); the test caught it |
+| `contract_tool.py lint`, `catalog_tool.py lint` | 54 contracts 0 errors 3 warnings (the Lahman freshness SLAs); catalog 0 errors 0 warnings |
+| `sync_to_volume.py --dry-run` | no STOPPED; nothing from `docs/labs` listed |
+
+**Sandbox findings (Linux, DQX 0.17.2, datacontract-cli 1.2.12, pyspark 3.5.1, a mocked workspace client; NOT run in Databricks).**
+* All 54 contracts pass the official `datacontract lint` as valid ODCS v3.1.0. This closes the open item "ODCS structure not validated with an official tool", at sandbox level.
+* DQX generates rules from 46 of the 51 non-Lahman contracts; the 5 semantic contracts fail with `InvalidPhysicalTypeError` (no `physicalType`). Generated: 46 `has_valid_schema`, 368 `is_not_null`, 19 `sql_query` (our `rowCount` library metric). No explicit rules, no `is_unique`. Our 150 `fbl-dq-engine` rules and 23 `fbl-semantic-checks` rules are ignored.
+* **`required: true` means two things.** In source contracts it means "present in the file"; DQX reads it as "not null". 113 source columns carry it, 11 have a silver twin with `required: false`; DQX flags 39 of 42 bronze player rows on `nickname`. This is a real contract-convention question, listed in `DQX_LAB.md` section 7; nothing was changed.
+* DQX versus our quarantine on seed-7 bronze: team 6 versus 8 (overlap 5), player 39 versus 13 (overlap 13), batting 0 versus 31.
+* A real local run of the pipeline on the seed-7 fixture reproduces the golden numbers (2,319 ledger rows, 26,846.06, 3,112.75, closed 620 and 619). The 23 reference SQL groups were run against it; results are in the `seed7_result` column and in `GENIE_AGENTS_LAB.md`.
+* A trap found while writing the set: conversion for "journeys that saw a price drop" is 100 percent by construction (the dimension is always `no` for non-buyers).
+
+**Not verified (needs your workspace).** Everything on Databricks: whether `pip install` works on Free Edition, whether the Genie Agents Benchmarks tab and the evaluation API exist for you, whether an Agent accepts a metric view, every `MEASURE()` query in the notebooks, every notebook cell. The notebooks were written from the documentation and from sandbox runs of the same code, not run on serverless.
+
+**Open items.** (1) Decide, after Track D, what to do about `required` in source contracts. (2) Whether semantic contracts should carry `physicalType`. (3) The labs' results sheets are empty until you run them. (4) `docs/labs/genie/Genie_benchmarks_primer.md` is a copy of the chat primer; if you edit the original, copy it again.
+
+## Update 20: 2026-12-08. Handbook chapters 0 and 1
+This zip is Update 19 plus the first two chapters of the new handbook in `docs/handbook/`. Apply it instead of 19. No code changed.
+
+**Why.** The goal after the cleanup is to understand the pipeline deeply and teach it. Chapter 0 says how to read the handbook (status tags, DE and AE tracks, the shape of a task chapter). Chapter 1 is the whole system on one page, the Job order with its dependencies, what `run_pipeline.py` and `runner.py` do, and one row's journey (player P027, the 900 lb player) through bronze, silver, gold and the semantic layer, with a break-it lab, a "why here" section, a teach-in-10-minutes box and a five-question self-check.
+
+**What changed.** 2 files added (`docs/handbook/00_how_to_use_this_handbook.md`, `docs/handbook/01_the_system_on_one_page.md`), 2 changed (`README.md`: the Learn line; this file), 0 removed. 226 real files after.
+
+**Checks.** Every code claim in the chapters comes from a file opened while writing: `run_pipeline.py`, `lakehouse/runner.py`, `plan.py`, `stages/{bronze,silver,gold,semantic}.py`, `resources/tix_platform.job.yml`, the FBL player contracts, `transforms/gold/dim_player.sql`, `mv_fbl_roster.sql`. Sandbox: `pytest -m "not spark"` passes with the same count as Update 19; the planner printed 56 lines. Not run: the P027 journey itself (the SQL in section 1.5 is for you to run after a Job run, and the break-it lab in 1.6 is not run anywhere yet).
+
+**Open items from the chapters.** The numeric type silver gives `weight_lb`; whether Genie One surfaces the P027 warning; the capstone comparison with Databricks-native features.
+
+## Update 19 (Step 0): 2026-12-08. Cleanup: `dist/` and the whole notebook route removed, so the repo is the pipeline
+This zip is Update 18 with the junk and the legacy notebook route taken out. Apply it instead of 18. No pipeline logic changed. Everything removed is in `Databricks_19_removed.zip` (same folder layout).
+
+**Why.** The repo is now a learning object. What is left should be what the `tix-platform` Job runs and what supports it. The older notebook route (single notebooks, Lahman SQL, the lab handbook) is not on that path and kept confusing the picture.
+
+**Inventory (what each part is).** CORE = the Job needs it. SUPPORT = needed to build, test or operate. OPTIONAL = useful, not on the Job's path. HELD = kept for now, a decision is pending.
+| Part | Class |
+|---|---|
+| `run_pipeline.py`, `run_tool.py`, `lakehouse/`, `transforms/`, `policy/`, `contracts/`, `catalog/` (data), `sql/fbl/metric_views`, `sql/tix/metric_views`, `deploy/sync.yml`, `resources/tix_platform.job.yml` | CORE |
+| `src/lib/*` (9 modules: contracts, contract_checks, dq_engine, policy, publish_guard, comments, test_log, integrity, golden) | CORE |
+| `tools/`: sync_to_volume, build_runner_kit (builds the zip), run_tests, generate_tix_data, check_tix_data, stage_landing, catalog_tool, governance_sql, train_models, verify_run, ontology_readiness | CORE |
+| `tools/`: contract_tool, build_tix_contracts, tix_spec_ledger, tix_gold_descriptions, probe_workspace; `tests/`; `pytest.ini`; `requirements-dev.txt`; `databricks.yml`; `README.md`; `data/fbl/*.csv` (uploaded by hand to landing); the live docs | SUPPORT |
+| `tools/`: drip_landing, identity_reference, make_fbl_data; `docs/DQ_ANSWER_KEY.md` | OPTIONAL |
+| Lahman contracts (3) and `sql/metric_views/` (3); `app/`; `deploy/*.job.yml` one-off Jobs; `sql/01_setup_catalog.sql` | HELD |
+| `dist/`, `contracts_bundle.json`, `data/RUNBOOK.md`, `docs/readme.md` (empty), `docs/PROJECT_CONTEXT.md` (stale), `docs/CONTRACTS_CHANGELOG.md` | JUNK or stale |
+| The notebook route: `src/notebooks/`, `src/lib/fbl_pipeline.py`, `src/lib/sql_runner.py`, `tools/build_fbl_notebook.py`, `tools/render_sql.py`, `resources/fbl_dq_pipeline.job.yml`, `resources/mlb_pipeline.job.yml`, `sql/{setup,silver,gold,dq,manual,governance}`, `data/glossary`, `data/dq`, root `notebooks/` | LEGACY |
+| The lab route: `docs/script_runner_handbook_md/`, `Script_Runner_Lab_Handbook.pdf`, `EXERCISES`, `MANUAL_MODE`, `PYSPARK_STARTER`, `DQ_PIPELINE`, `contracts_reference/` | LEGACY |
+
+**What changed.** 0 files added, 10 changed, 177 removed. Real files: 401 before, 224 after.
+- Changed: `README.md` (layout block, a new "first-time setup that is NOT automated" section, the Learn section), `databricks.yml` (comment), `docs/DATA_CONTRACTS.md` (the "consumes" and "manual movement" sections now describe the real flow: sync, then the `pipeline` task loads the YAML and the `contracts` step publishes it), `docs/PROJECT_CHANGES.md`, `src/lib/contracts.py` (bundle loader removed, so a stale `contracts_bundle.json` can no longer override the YAML), `src/lib/dq_engine.py` (`parse_rules_csv` removed), `src/lib/integrity.py` (`NOTEBOOK_ROUTE_ONLY` removed), `tools/build_runner_kit.py` (now only builds `lakehouse.zip`; the manual upload kit is gone), `tools/contract_tool.py` (`bundle`, `export-rules` and `compare` removed), `tools/governance_sql.py` (docstring).
+- No test was removed: no test guarded anything that went. Tests that used `fbl_pipeline.py` or the notebook route did not exist.
+
+**Checks (sandbox, Linux; pyspark 3.5.1 and Java 21 were installed here, so the Spark tests ran too).**
+| Check | Result |
+|---|---|
+| `pytest -m "not spark"` | 169 passed, 8 skipped (the 8 are the Spark files) |
+| Spark tests, run in groups: `test_fbl_pipeline`, `test_policy_spark`, `test_runner_policy`, `test_check_families`, `test_verify_run`, `test_tier_b_spark`, `test_bypass_attempts`, `test_tix_pipeline` | all passed; one documented `xfail` (`test_publish_is_all_or_nothing`, accepted risk in RUNBOOK 5c) |
+| `contract_tool.py lint` | 54 contracts, 0 errors, 3 warnings (the Lahman freshness SLAs, as before) |
+| `catalog_tool.py lint` | 0 errors, 0 warnings |
+| `sync_to_volume.py --dry-run` | no STOPPED |
+| `run_pipeline.py --catalog t --data-root /tmp/x --plan-only true --product fbl,tix --pipeline-root .` | 56 numbered lines |
+
+**What to expect in your workspace (designed, not proven).** `deploy/sync.yml` prunes `src/`, `sql/` and `data/`, so the next sync removes the legacy files from the Volume too. `databricks.yml` now includes only `tix_platform.job.yml`, so a bundle deploy no longer creates the two old Jobs. The live Job's tasks are unchanged. Run the Job once after syncing and expect the same results as before.
+
+**To apply.** Extracting a zip deletes nothing, so delete the removed paths yourself (from the folder that holds `pipeline\`):
+```powershell
+cd C:\Users\harmonx\Databricks\Databricks
+Remove-Item -Recurse -Force notebooks, pipeline\dist, pipeline\contracts_reference, pipeline\src\notebooks, pipeline\sql\setup, pipeline\sql\silver, pipeline\sql\gold, pipeline\sql\dq, pipeline\sql\manual, pipeline\sql\governance, pipeline\data\glossary, pipeline\data\dq, pipeline\docs\script_runner_handbook_md -ErrorAction SilentlyContinue
+Remove-Item -Force pipeline\contracts_bundle.json, pipeline\data\RUNBOOK.md, pipeline\src\lib\fbl_pipeline.py, pipeline\src\lib\sql_runner.py, pipeline\tools\build_fbl_notebook.py, pipeline\tools\render_sql.py, pipeline\resources\fbl_dq_pipeline.job.yml, pipeline\resources\mlb_pipeline.job.yml, pipeline\docs\readme.md, pipeline\docs\PROJECT_CONTEXT.md, pipeline\docs\CONTRACTS_CHANGELOG.md, pipeline\docs\DQ_PIPELINE.md, pipeline\docs\EXERCISES.md, pipeline\docs\MANUAL_MODE.md, pipeline\docs\PYSPARK_STARTER.md, pipeline\docs\Script_Runner_Lab_Handbook.pdf -ErrorAction SilentlyContinue
+cd pipeline; py -m pytest -m "not spark"; py tools\sync_to_volume.py --dry-run
+```
+Then `git status` and commit. `dist/` was never tracked (it is in `.gitignore`).
+**To restore anything:** extract `Databricks_19_removed.zip`; the files are in the same layout. Git history also has them.
+
+**Held, to decide later.** The Lahman contracts and views (counts and golden numbers are pinned around them), `app/`, the `deploy/` one-off Jobs (the incremental ones await your run), and `sql/01_setup_catalog.sql` (the only place that creates the catalog and the `landing` Volume; partly outdated). `docs/WORKSPACE_TEST_PLAN.md` still names `src/notebooks/` as history. The FBL landing files are uploaded by hand from `data/fbl/`.
+
+**Verified where.** Sandbox only. Nothing here was run in your workspace.
+
+## Update 18: 2026-12-08. The gold publish now keeps column comments (staging-comments fix), Phase 10 check, RUNBOOK chapter 13
+This zip contains everything up to Update 17a. Apply it instead of 17 or 17a.
+
+### The problem, as found in your workspace
+Every gold publish wiped the column comments, and they came back only when the `governance` task ran afterwards (version 61 of `gold.tix_dim_event` is the publish, version 62 the next comment commit, 3.5 minutes later; after three publishes at versions 32 to 34 nothing restored them for about 35 minutes). Cause: the publish is `overwrite` + `overwriteSchema`, which Delta records as `CREATE OR REPLACE TABLE AS SELECT`; a replace takes its column definitions from the incoming data, and the staging tables carry none (an empty `comment` column in `DESCRIBE TABLE gold_stage.tix_dim_event`). The lab experiment (step 2) showed that comments survive only when the incoming DataFrame carries them. The three explanations I had offered (identical schema, a different commit operation, comments on the staging table) were all disproved by your output. Data, audits, tags and table comments were never affected.
+
+### What changed
+| File | Change |
+|---|---|
+| `src/lib/comments.py` (new) | `publish_with_comments()`: attaches the contract's column comments to the DataFrame being published (a column comment is the `comment` key in that column's metadata), writes with the SAME overwrite + overwriteSchema call, reads the published table back, repairs any comment that did not arrive with `COMMENT ON COLUMN`, and returns what happened. Placeholder descriptions are skipped exactly as `governance` skips them; line breaks become spaces exactly as `governance` writes them |
+| `lakehouse/stages/gold.py` | `publish()` calls it and logs one line per table, for example `published gold.tix_dim_event: 48 rows; column comments carried through the replace 12/12`. A repair shows as `REPAIRED n with COMMENT ON COLUMN`, a failure as `FAILED n`. A comment that cannot be written never fails a publish |
+| `tools/governance_sql.py` | Imports the shared text helpers (same behaviour); docstring corrected. Still writes table comments and stays the safety net |
+| `tests/test_column_comments.py` (new, 11) | The logic against fakes in which a replace keeps only the comments in the incoming frame: carried, bug reproduced without the fix, repair when the carry does not take, a failing comment reported not raised, same write options, placeholders, dropped columns, shared helpers, and that the contracts would carry exactly the 150 column comments `governance` applied to gold in your workspace |
+| `tests/test_incremental_jobs.py` | +2: every SQL block in the docs may only name columns that `gold_publish_log`, `incremental_test_log` and `pipeline_step_log` really have (Update 17 shipped a lab query with a column that does not exist), and Phase 10, the RUNBOOK chapter and the corrected claims exist |
+| `docs/WORKSPACE_TEST_PLAN.md` | New Phase 10: a control run before the fix, the same run after, one SQL query, the history, the 14 log lines and what each outcome means. The B3 and D rows, which said the real publish keeps comments, are corrected |
+| `docs/DELTA_AND_LINEAGE_LAB.md` | Steps 1 and 2 now hold your results (H1, H2, H3 dead); the step 1 query is fixed (`row_count`); step 5 prints comments before and after a MERGE |
+| `docs/RUNBOOK.md` | New chapter 13: the whole Update 17 and 18 checklist in order, and section 13.5 on this problem; two stale "comments survive" statements corrected; open-items line |
+
+Files: **2 added, 8 changed, 0 removed** (compared with `Databricks_17a.zip`; the changed files include this log).
+
+### What to expect
+- `py -m pytest -m "not spark"`: **169 passed, 8 skipped** here.
+- Normal Job: the `pipeline` task's gold publish step prints one new line per table. The publish reads each table back, so it may take a little longer. `governance` still runs and still applies 164 or 183 statements.
+- A `REPAIRED` line is not a failure: it means real Delta did not keep the metadata and the safety net wrote the comment, which is still better than before, but it is the signal that the approach has to change (write the comments on the staging table).
+
+### Verified where
+Sandbox only: 13 new tests; mutations that were caught: the carry removed, the repair loop removed, the read-back removed, text not cleaned, the publish reverted to the old write, a failed repair raising, and a wrong column name in a doc query. I also built the zip and ran the new test files from a Volume-like layout (no `lakehouse/` folder), which is the situation that broke Update 17. **Not proven:** that real Delta keeps comments attached this way. That is exactly what Phase 10 checks.
+
+### Not changed, on purpose
+`governance` still re-applies unchanged comments (about 13 history commits per table per run). Skipping comments that already match is a possible later change.
+
+---
+
 ## Update 17: 2026-12-08. Incremental-load harness (drip tool, four one-off Jobs), Delta and lineage lab, Phase 9 of the test plan
 This zip contains Updates 2 to 16 as well. Apply it **instead of** Update 16 (it contains it). Update 16's own steps (Phase 8, N1 to N6) are still yours to run.
+
+### Fix 17a (same day, after your first Job run)
+`lakehouse_tests` (Tier B, run from the synced Volume) failed at collection: `tests/test_drip_landing.py` imported `drip_landing`, but conftest puts `tools/` on `sys.path` only for a repo checkout, and the Volume has no `lakehouse/` folder. The sandbox could not see this because it always ran from a checkout. The file now skips itself unless `lakehouse/` exists (the same marker conftest uses), and I checked collection from a copy laid out like the Volume (no `lakehouse/`, no `deploy/`): both new test files skip cleanly. Only `tests/test_drip_landing.py` and this log changed. Your local run was unaffected (156 passed, 8 skipped).
 
 ### Why
 Two things you asked to learn: how Delta behaves on OUR tables (history, time travel, restore, constraints, MERGE, change data feed, lineage) and what the pipeline does when data keeps arriving. Today every run is a full reload and the live Job delivers all batches at once, so the second question could not be asked. This update adds the delivery side and the measuring side. It deliberately runs nothing in your workspace.

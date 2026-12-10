@@ -15,7 +15,6 @@ from pathlib import Path
 REQUIRED_STAGES = ("bronze", "silver", "gold", "semantic", "report")
 REQUIRED_SYNC = ("contracts", "policy", "tests")                          # losing one breaks the pipeline or the test gate: an error
 EXPECTED_SYNC = ("app", "tools", "src", "sql", "data", "catalog")         # chosen on purpose; losing one is probably an accident: a warning
-NOTEBOOK_ROUTE_ONLY = {"fbl_pipeline.py", "sql_runner.py"}                # in src/lib but deliberately not in the zip (build_runner_kit.py)
 
 
 def _top_level_names(path):
@@ -79,7 +78,7 @@ def zip_problems(zip_path, root):
         if "__pycache__" not in rel and rel not in names:
             out.append(("error", rel, "is not in lakehouse.zip"))
     for f in sorted((root / "src" / "lib").glob("*.py")):
-        if f.name not in NOTEBOOK_ROUTE_ONLY and f"lib/{f.name}" not in names:
+        if f"lib/{f.name}" not in names:
             out.append(("error", f"src/lib/{f.name}", f"is not in lakehouse.zip (it would import as lib.{f.stem})"))
     launcher = root / "run_tool.py"
     if launcher.exists():

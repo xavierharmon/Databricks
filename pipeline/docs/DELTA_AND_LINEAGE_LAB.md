@@ -1,6 +1,6 @@
 # Delta and lineage lab (Update 17)
 
-**Status: written, NOT run.** Every "Result" cell below is empty on purpose. A line in "What it means" is a Databricks fact only after you paste the output that shows it.
+**Status: steps 1 and 2 were run on 2026-12-08 (results filled in below); steps 3 to 10 are written, NOT run.** Every other "Result" cell is empty on purpose. A line in "What it means" is a Databricks fact only after you paste the output that shows it.
 Tags: `[sandbox]` proven here on Linux; `[docs]` stated in Databricks documentation (from memory of the docs, not re-read for this update: re-check before relying on a number);
 `[hypothesis]` my reasoning, to be confirmed or killed by your output; `[workspace]` shown by output you pasted.
 
@@ -19,57 +19,61 @@ CREATE SCHEMA IF NOT EXISTS pipeline_mlb_dev.zz_lab;
 ```sql
 DESCRIBE HISTORY pipeline_mlb_dev.gold.tix_dim_event;
 DESCRIBE DETAIL  pipeline_mlb_dev.gold.tix_dim_event;
-SELECT run_id, table_name, published_at, rows_published
+SELECT run_id, table_name, published_at, row_count, status
 FROM pipeline_mlb_dev.governance.gold_publish_log
-WHERE table_name = 'gold.tix_dim_event' OR table_name LIKE '%tix_dim_event'
+WHERE table_name = 'gold.tix_dim_event'
 ORDER BY published_at DESC LIMIT 10;
 ```
-(If the last query fails on a column name, run `DESCRIBE TABLE pipeline_mlb_dev.governance.gold_publish_log` and use the real names.)
+(The log's columns are `run_id, table_name, published_at, row_count, status`; the first version of this lab named a column that does not exist.)
+Then, to see only the publishes and the comment blocks without the one-commit-per-column noise:
+```sql
+SELECT version, timestamp, operation FROM (DESCRIBE HISTORY pipeline_mlb_dev.gold.tix_dim_event) WHERE operation <> 'CHANGE COLUMN' ORDER BY version DESC;
+```
 
 What to read: per version, `operation` and `operationParameters` (does it say overwrite? is `overwriteSchema` visible?), `operationMetrics` (`numOutputRows`, `numFiles`), `readVersion`.
 How it relates to `gold_publish_log`: the log is **our** record (one row per table per run id, written after the write); `DESCRIBE HISTORY` is **Delta's** record (one row per commit, whoever wrote it).
 One publish should be one commit; match the version timestamps to `published_at`. `[hypothesis]` A re-publish of identical data still creates a new version (Delta does not skip an identical overwrite): the history will tell.
 
-Result: _(paste)_
+Result `[workspace]` (2026-12-08): the table (`tix_dim_event`) was created on 2026-11-25 and has kept the same id since, so overwrites REPLACE its contents but keep the table. Six publishes in `gold_publish_log` (2026-12-07 13:50 to 2026-12-08 19:07, 48 rows each). `DESCRIBE HISTORY` shows each publish as `CREATE OR REPLACE TABLE AS SELECT` (for example version 61 at 19:07:32), followed by blocks of `SET TBLPROPERTIES` plus one `CHANGE COLUMN` per column: that is the `governance` task (table comment, then each column comment). The table was at version 152 after about two weeks. After version 61 the next governance block is version 62 at 19:11; after the three publishes at versions 32 to 34 (17:43) nothing re-applied comments for about 35 minutes. `CHANGE COLUMN` commits also appear when comments are re-applied with unchanged text (the red-gate test did this), so every governance run adds about 13 commits per table.
 
-## Step 2. The comment mystery: why did the probe lose a column comment and the real publish keep it?
-Known `[workspace]`: probe line `comments_survive_a_publish_style_overwrite` said an overwrite + overwriteSchema save drops the column comment; after real publishes, 218 of 218 column comments survived.
-Update 17 added the probe line `overwrite_publish_history_info`, which prints the operation of the probe's overwrite. Compare it with step 1.
+## Step 2. The comment mystery: why did the probe lose a column comment and the earlier check say the real publish kept them?
+Known `[workspace]`: the probe line `comments_survive_a_publish_style_overwrite` says an overwrite + overwriteSchema save drops the column comment (table comment kept).
+Three hypotheses were written down before the experiment: **H1** the comment survives when the schema is identical; **H2** the real publish is recorded as a different kind of commit; **H3** the real staging tables carry the comments.
 
-Two hypotheses, both `[hypothesis]`, neither tested:
-- **H1, same schema versus changed schema.** The probe overwrites with `SELECT 'a' AS k, 1 AS n`, whose columns are NOT NULL (literals), into a table whose columns are nullable. The real publish rewrites a table with the **same** schema it already has, run after run. Maybe Delta keeps column metadata when the new schema equals the old one and replaces it when it differs.
-- **H2, different commit operation.** The two writes may be recorded as different operations (for example a plain write versus a table replace), and only one keeps column metadata.
-
-The experiment separates them. Python cell:
+The experiment (Python cell; all three cases overwrite a table that has a column comment, with a different kind of incoming table):
 ```python
 S = "pipeline_mlb_dev.zz_lab"
-spark.sql(f"DROP TABLE IF EXISTS {S}.c1")
-spark.sql(f"CREATE TABLE {S}.c1 (k STRING, n INT)")                      # nullable columns, like the real gold tables
-spark.sql(f"INSERT INTO {S}.c1 VALUES ('a', 1)")
-spark.sql(f"ALTER TABLE {S}.c1 ALTER COLUMN k COMMENT 'the key'")
+def fresh():
+    spark.sql(f"DROP TABLE IF EXISTS {S}.c1")
+    spark.sql(f"CREATE TABLE {S}.c1 (k STRING, n INT)")
+    spark.sql(f"INSERT INTO {S}.c1 VALUES ('a', 1)")
+    spark.sql(f"COMMENT ON COLUMN {S}.c1.k IS 'the key'")
 def comments(t):
     return {r.col_name: (r.comment or "") for r in spark.sql(f"DESCRIBE TABLE {S}.{t}").collect() if r.col_name in ("k", "n")}
-print("start             ", comments("c1"))
-
-# A: overwrite with a DataFrame whose schema is IDENTICAL (same names, types, nullability): copy the table, read it back, overwrite
-spark.sql(f"DROP TABLE IF EXISTS {S}.stage_same"); spark.sql(f"CREATE TABLE {S}.stage_same AS SELECT * FROM {S}.c1")
-spark.table(f"{S}.stage_same").write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{S}.c1")
-print("A same schema     ", comments("c1"))
-
-# B: overwrite with a DataFrame whose columns are NOT NULL (what the probe did)
-spark.sql(f"DROP TABLE IF EXISTS {S}.stage_diff"); spark.sql(f"CREATE TABLE {S}.stage_diff AS SELECT 'a' AS k, 1 AS n")
-spark.table(f"{S}.stage_diff").write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{S}.c1")
-print("B changed schema  ", comments("c1"))
-
-# C: the same as A, WITHOUT overwriteSchema, from a table that has the NOT NULL schema now
-spark.sql(f"ALTER TABLE {S}.c1 ALTER COLUMN k COMMENT 'the key again'")
-spark.table(f"{S}.stage_same").write.mode("overwrite").saveAsTable(f"{S}.c1")
-print("C no overwriteSchema", comments("c1"))
+cases = {
+  "A copy of the table itself (control)":           f"SELECT * FROM {S}.c1",
+  "B same names/types/nullable, built with CAST":   f"SELECT CAST(k AS STRING) AS k, CAST(n AS INT) AS n FROM {S}.c1",
+  "C NOT NULL literals (what the probe did)":       "SELECT 'a' AS k, 1 AS n",
+}
+for label, q in cases.items():
+    fresh()
+    spark.sql(f"DROP TABLE IF EXISTS {S}.stage")
+    spark.sql(f"CREATE TABLE {S}.stage AS {q}")
+    print(label)
+    print("   stage table comments:", comments("stage"))
+    spark.table(f"{S}.stage").write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{S}.c1")   # the real publish call
+    print("   c1 after publish    :", comments("c1"))
 display(spark.sql(f"DESCRIBE HISTORY {S}.c1").select("version", "operation", "operationParameters"))
 ```
-Reading it: if A keeps the comment and B drops it, H1 holds and the real publish is safe **only while the gold schema stays identical** (a contract change that alters a column's type or nullability would drop comments on the next publish, which is exactly why `governance` runs after every publish). If both lose it, H1 is dead and the real publish keeps comments for a reason we have not found: say so and leave the `governance` task in place. If the `operation` column differs between steps, H2 is alive. Do not accept either story without this output.
-
-Result: _(paste the four print lines and the history table)_
+Result `[workspace]` (2026-12-08):
+- **A** (the incoming table carries the comment): stage `{'k': 'the key'}`, after the overwrite `{'k': 'the key'}`. **Kept.**
+- **B** (same schema, no comments, built with CAST): stage `{}`, after `{}`. **Lost.** So an identical schema does not keep the comment: **H1 is dead.**
+- **C** (the probe's case): lost.
+- The overwrite is recorded as `CREATE OR REPLACE TABLE AS SELECT` with `isV1SaveAsTableOverwrite: true` and `canOverwriteSchema: true`, the same operation the probe's overwrite shows: **H2 is dead** (the real publish uses the same write call and its history shows the same operation).
+- `DESCRIBE TABLE pipeline_mlb_dev.gold_stage.tix_dim_event`: the `comment` column is empty for every column: **H3 is dead.**
+- **The rule that fits everything:** a replace takes its column comments from the incoming data, so comments survive only if the incoming DataFrame carries them. The staging tables carry none, so the real publish drops the column comments, as the probe said, and `governance` puts them back afterwards. (The earlier reading "218 of 218 column comments survived a re-run" contradicts this and is unexplained; the history in step 1 is the stronger evidence.)
+- **What was done about it:** Update 18, `src/lib/comments.py` (the publish attaches the contract's comments to the DataFrame it writes). Proved in your workspace by Phase 10 of `docs/WORKSPACE_TEST_PLAN.md`, not before.
+- **Side facts from the probe's history `[workspace]`:** new managed tables here get deletion vectors, row tracking, in-commit timestamps and automatic liquid clustering (`clusterByAuto: true`) by default. They matter for steps 3 and 8.
 
 ## Step 3. Time travel, DEEP CLONE and RESTORE: is restore a cheap rollback for publish-after-audit?
 ```sql
@@ -142,7 +146,11 @@ WHEN NOT MATCHED THEN INSERT *;
 SELECT operation, operationMetrics.numTargetRowsInserted AS ins, operationMetrics.numTargetRowsUpdated AS upd
 FROM (DESCRIBE HISTORY pipeline_mlb_dev.zz_lab.ledger) WHERE operation = 'MERGE';
 ```
-Expected (design): 5 updated, 1 inserted. Meaning for us: this is what an incremental silver or gold would do instead of rebuilding: touch only changed keys. It needs a **unique key** in the source batch (a duplicate source key makes the MERGE fail), which our `dedupe` and `unique` rules already provide in silver. It does not by itself handle deletes or late corrections (tix does not model them).
+Also print the column comments before and after the MERGE, to see whether a MERGE (unlike the replace in step 2) leaves comments alone. Run this once BEFORE the MERGE and once after, on the clone (a deep clone should carry the comments of the table it copies; check that first):
+```sql
+SELECT column_name, comment FROM pipeline_mlb_dev.information_schema.columns WHERE table_schema = 'zz_lab' AND table_name = 'ledger' ORDER BY ordinal_position;
+```
+Expected (design): 5 updated, 1 inserted, and the comments unchanged. (If your clone shows no comments before the MERGE, run `COMMENT ON COLUMN pipeline_mlb_dev.zz_lab.ledger.price IS 'test'` first so there is something to lose.) Meaning for us: this is what an incremental silver or gold would do instead of rebuilding: touch only changed keys. It needs a **unique key** in the source batch (a duplicate source key makes the MERGE fail), which our `dedupe` and `unique` rules already provide in silver. It does not by itself handle deletes or late corrections (tix does not model them).
 
 Result: _(paste)_
 

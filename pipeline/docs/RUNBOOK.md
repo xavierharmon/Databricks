@@ -428,7 +428,7 @@ Add it as a Job task AFTER the pipeline task. Dry run first (default, prints SQL
  "--pipeline-root","/Volumes/pipeline_mlb_dev/governance/pipeline","--product","fbl,tix"]
 ```
 Add `--apply` to write comments. Add `--certify --run-id {{job.run_id}}` to also set the certified tag: it refuses unless that run has verification rows and all passed.
-Run the `probe` tool first: it checks that comments survive a publish-style overwrite and that the certification tag syntax is accepted. Until then this is designed, not proven here.
+The `probe` tool checks that comments survive a publish-style overwrite and that the certification tag syntax is accepted. Workspace result (2026-12-08): comments do NOT survive an overwrite, and the real publish drops them too; since Update 18 the publish carries the contract's column comments itself (chapter 13.5).
 **Who writes what (Update 9).** `tag` (`catalog_tool.py tags-apply`) writes TAGS only. `governance` is the only writer of table and column comments, from the contracts. Metric views carry their own comments inside their YAML. This replaced a state where both tasks wrote the table comment and the last one to finish won.
 
 **In the `tix-platform` Job (`resources/tix_platform.job.yml`).**
@@ -446,10 +446,10 @@ Add `"--catalog","pipeline_mlb_dev","--live"` to also read Unity Catalog's infor
 
 **Workspace test steps for what is not verified.** Do them in order; each says what a pass and a fail mean.
 1. Sync Update 9 (the `sync_to_volume` task, or `py tools\sync_to_volume.py`), then put the new `governance` task in the live Job (bind the bundle, or add it by hand with the parameters in the YAML).
-2. Probe. A one-off Job with one task: `run_tool.py --code-dir <.../code> probe --catalog pipeline_mlb_dev`. Read these lines: `metric_view_with_measure` (PASS: `WITH METRICS` and `MEASURE()` work), `comments_survive_a_publish_style_overwrite` (PASS: publish keeps comments; FAIL: they are dropped, so governance must run after every publish, which the Job order already does), `certification_tag_syntax` (PASS: the certify SQL is accepted).
+2. Probe. A one-off Job with one task: `run_tool.py --code-dir <.../code> probe --catalog pipeline_mlb_dev`. Read these lines: `metric_view_with_measure` (PASS: `WITH METRICS` and `MEASURE()` work), `comments_survive_a_publish_style_overwrite` (it FAILS in your workspace: an overwrite drops column comments; Update 18 makes the publish carry them, and `governance` stays as the safety net), `certification_tag_syntax` (PASS: the certify SQL is accepted).
 3. Run the whole `tix-platform` Job. Read the `tag` output (`applied N statements, M skipped`) and the `governance` output (same shape). A skipped line names the statement and the reason.
 4. Readiness against the real catalog: one-off task `readiness --pipeline-root ... --catalog pipeline_mlb_dev --live`. Expect OK on tables, comments, column comments and the data_product tag. A GAP on view columns after a good run means metric-view YAML comments do not show in information_schema; send the line.
-5. Do comments survive the real publish? Make a one-off Job whose single task is a copy of the `pipeline` task (same parameters). Run it, then run the readiness task from step 4 BEFORE running `governance` again. OK = survived; GAP on comments = publish drops them (governance restores them on the next Job run).
+5. Do comments survive the real publish? Answered 2026-12-08: before Update 18 they did not. Chapter 13.5 and Phase 10 of `docs/WORKSPACE_TEST_PLAN.md` check the fix.
 6. Certification dry run: a one-off task `governance --catalog pipeline_mlb_dev --pipeline-root ... --product fbl,tix --certify --run-id <the run id of a finished Job run>` WITHOUT `--apply`. It prints `certification gate: open` or `CLOSED: <why>`, then the SET TAG statements. Only if step 2 passed `certification_tag_syntax` and the gate is open, repeat with `--apply`, then re-run readiness `--live` (the `certified` line counts the tagged tables).
 7. The product itself, by hand: open Discover and the Domains page, then Genie One (`<workspace>/one`); ask a question about a tix or fbl metric, open "Thinking steps" and look for a Snippet. Whether Free Edition offers Domains, Pages and Ontology is not confirmed until you look.
 
@@ -497,3 +497,30 @@ Known gaps: the tix semantic views are tested only through a plain-SQL stand-in 
 Verified in the workspace 2026-11-30: the tests task (13 passed, 19 skipped, row recorded in `governance.test_runs`) and the pipeline task's `setup` step and its `--require-tested` guard firing (it failed on a real bug, fixed in Update 4: wrong `VERSION.json` key).
 Not yet run in the workspace: a pipeline run past `tested`, the `verify` task, `v_check_results`, the audit fingerprint and publish log (Update 5), and the `probe` tool.
 Two publish risks: one closed (audit fingerprint), one accepted in writing with detection (5c).
+Column comments and the gold publish (Update 18): the publish dropped them until `governance` ran (workspace-verified); the fix is sandbox-verified only until Phase 10 of the workspace test plan has been run.
+
+## 13. Updates 17 and 18: the incremental-load experiment, the Delta lab, and the comment fix `[sandbox-verified; workspace steps listed below]`
+One ordered checklist for everything these two updates added. Details and expected output for each step are in `docs/WORKSPACE_TEST_PLAN.md` (Phases 8, 9 and 10), `docs/DELTA_AND_LINEAGE_LAB.md` and `docs/INCREMENTAL_TEST.md`. A step is verified only when you have run it and pasted the result.
+
+### 13.1 Apply
+1. Unzip the newest `Databricks_N.zip` over your repo (the whole zip; never single files, section 0). `py -m pytest -m "not spark"` (count in the newest `PROJECT_CHANGES.md` entry), `py tools\sync_to_volume.py --dry-run` (no STOPPED), then sync for real, commit and push.
+2. `lakehouse_tests` runs the Tier B tests from the synced Volume. A test file that imports a tool must skip itself unless it is in a repo checkout (the marker is the `lakehouse/` folder): that is what broke Update 17 once.
+
+### 13.2 Phase 8: certify, the red gate, the e-mail
+3. Add the `certify` and `readiness` tasks and the failure e-mail to the live Job (blocks in Phase 8). Run `tix-platform`: all green, `certify` says the gate is open and the run is the latest publisher of all 14 gold tables. `[workspace-verified 2026-12-08]`
+4. Run `tix-platform-red-gate-test` with the default id (red, nothing certified) `[workspace-verified]`, with an OLDER real run id (red, "not the latest publisher": not yet run) and with the latest id (green) `[workspace-verified]`. Type run ids with no spaces: a trailing space made one check close for the wrong reason. Delete the Job afterwards.
+
+### 13.3 Phase 9 probes, the Delta lab, the incremental experiment
+5. Re-run the `probe` task (new lines) `[workspace-verified 2026-12-08]`: the Delta features, the Volume rename and hidden names, `column_lineage` all PASS. Then the UI probes T1 to T5 on a throwaway Job `zz-trigger-probe` (file arrival trigger, overwritten file, subfolder, shortest schedule, e-mail). Not yet run.
+6. Delta lab: `docs/DELTA_AND_LINEAGE_LAB.md`, in a notebook, scratch schema `zz_lab` (gold is only read). Steps 1 to 4 `[workspace-verified]`. The rest are optional learning. Drop the schema at the end.
+7. Incremental experiment (`deploy/incremental_*.job.yml`, pasted by hand, deleted afterwards). It overwrites the real `landing/tix` and the real tables with seed-7 data, so do not run `tix-platform` meanwhile and run it once afterwards. Order: variant A (arrival trigger, 3 batches), variant B (schedule), the full variant once, the manual golden check, then restore. PAUSE every trigger or schedule as soon as the drip ends. Report queries R1 to R5 are in Phase 9.
+
+### 13.4 Clean up
+8. Delete `zz-trigger-probe`, the four incremental Jobs, `tix-platform-red-gate-test`; `DROP SCHEMA IF EXISTS pipeline_mlb_dev.zz_lab CASCADE;`. Run `tix-platform` once to restore your own data.
+
+### 13.5 The column-comment gap and its fix (Update 18) `[sandbox-verified; Phase 10 proves it in the workspace]`
+- **Problem.** Gold is published with overwrite + overwriteSchema, recorded by Delta as `CREATE OR REPLACE TABLE AS SELECT`. A replace takes column definitions from the incoming data, and staging tables carry no column comments, so each publish wiped them; they returned only when `governance` ran. Evidence `[workspace-verified 2026-12-08]`: `DESCRIBE HISTORY gold.tix_dim_event` (replace at version 61, next comment commit at version 62, 3.5 minutes later), the lab experiment (comments survive only when the incoming DataFrame carries them), and an empty `comment` column on `gold_stage` tables. Tags and table comments are not affected.
+- **Fix.** `src/lib/comments.py`: `gold.publish()` attaches the contract's column comments to the DataFrame it publishes, reads the table back, repairs any missing comment with `COMMENT ON COLUMN`, and logs which route worked (`column comments carried through the replace 12/12`). The write itself is unchanged. `governance` still writes table comments and stays the safety net.
+- **Check it** with Phase 10 (a control run before the fix, the same run after, one SQL query and the history). If a line says `REPAIRED`, the carry does not take on this engine and the approach must change (comments on the staging table); send the lines.
+- **What it does not change.** Each `COMMENT ON COLUMN` is one Delta commit even when the text is identical, so every `governance` run adds about 13 commits per table (version 152 on the event dimension after two weeks). That is history noise, not a fault; skipping comments that already match is a possible later change.
+- **If you move to incremental loads** the tables persist and runs use MERGE or INSERT instead of a replace, so I expect the comments to stay without this fix (untested; lab step 5 now prints the comments before and after a MERGE so you can see).

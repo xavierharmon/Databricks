@@ -164,8 +164,49 @@ def test_the_probe_emits_the_manual_trigger_and_schedule_lines_phase_9_refers_to
 def test_the_lab_and_the_analysis_exist_and_keep_their_results_empty_until_you_paste_them():
     lab = (PIPELINE / "docs" / "DELTA_AND_LINEAGE_LAB.md").read_text()
     assert "NOT run" in lab and "RETAIN 0" in lab and "DRY RUN" in lab
-    assert lab.count("Result: _(") >= 8, "every lab step keeps an empty Result cell"
+    assert lab.count("Result: _(") >= 7, "the steps nobody has run keep an empty Result cell"
+    assert "steps 1 and 2 were run" in lab and "H1 is dead" in lab, "the results that were run are recorded"
     assert "VACUUM pipeline_mlb_dev.zz_lab.ledger RETAIN" not in lab, "the lab must never run VACUUM with a retention override"
     assert all(t not in lab for t in ("gold.tix_dim_event SET", "UPDATE pipeline_mlb_dev.gold", "DELETE FROM pipeline_mlb_dev.gold", "INSERT INTO pipeline_mlb_dev.gold"))
     inc = (PIPELINE / "docs" / "INCREMENTAL_TEST.md").read_text()
     assert "## 3. What we measured" in inc and "EMPTY on purpose" in inc
+
+
+def _docs():
+    return {p.name: p.read_text() for p in (PIPELINE / "docs").glob("*.md")}
+
+
+def test_sql_in_the_docs_only_names_columns_that_the_logs_really_have():
+    """Update 17 shipped a lab query that selected a column (rows_published) that gold_publish_log does not have. Check every doc query against the real DDL."""
+    import sys
+    sys.path.insert(0, str(PIPELINE / "src"))
+    from lib import publish_guard as PG
+    ddls = {"gold_publish_log": PG.PUBLISH_LOG_DDL}
+    ddls["incremental_test_log"] = __import__("drip_landing").LOG_DDL
+    ddls["pipeline_step_log"] = re.search(r'STEP_LOG_DDL = "([^"]+)"', (PIPELINE / "lakehouse" / "governance.py").read_text()).group(1)      # governance.py imports pyspark
+    checked = 0
+    words = {"select", "distinct", "as", "interval", "minutes", "minute", "case", "when", "then", "else", "end", "run_id"}
+    for name, text in _docs().items():
+        for block in re.findall(r"```sql\n(.*?)```", text, re.S):
+            for m in re.finditer(r"FROM\s+[\w.]*?(gold_publish_log|incremental_test_log|pipeline_step_log)\b", block, re.I):
+                head = block[:m.start()]
+                select_list = head[head.upper().rfind("SELECT") + 6:]          # the nearest SELECT before this FROM: the columns this query reads
+                select_list = re.sub(r"'[^']*'", "", select_list)
+                select_list = re.sub(r"\b\w+\.", "", select_list)                 # drop table aliases such as d. and r.
+                aliases = set(re.findall(r"\bAS\s+(\w+)", select_list, re.I))
+                have = {c.split()[0] for c in ddls[m.group(1)].split(",")}
+                tokens = set(re.findall(r"[A-Za-z_]\w*(?!\w|\()", select_list))
+                bad = {t for t in tokens if t.lower() not in words and t not in have and t not in aliases and not t.isdigit()}
+                assert not bad, f"{name}: a query on {m.group(1)} names columns it does not have: {sorted(bad)}"
+                checked += 1
+    assert checked >= 5 and "rows_published" not in "".join(_docs().values())
+
+
+def test_phase_10_runbook_chapter_and_the_corrected_claims_exist():
+    docs = _docs()
+    plan = docs["WORKSPACE_TEST_PLAN.md"]
+    p10 = plan[plan.index("## Phase 10."):plan.index("## Results sheet")]
+    assert "information_schema.columns" in p10 and "without_comment" in p10 and "REPAIRED" in p10 and "BEFORE you apply Update 18" in p10
+    assert "RESOLVED 2026-12-08, the earlier reading was WRONG" in plan and "the real publish keeps column comments" not in plan
+    rb = docs["RUNBOOK.md"]
+    assert "## 13. Updates 17 and 18" in rb and "### 13.5" in rb and "chapter 13.5" in rb

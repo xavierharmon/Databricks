@@ -17,7 +17,7 @@ Time: about two hours, most of it waiting for Job runs. Everything is non-destru
 | Tags after the full domain setup (F5) | verified | `data_product` 13, `product_artifact` 13, certification 19; domain tags Baseball Operations 5, Customer 4, Sales 4 (only the three domains that own a data product carry tags) |
 | Domains and Pages | verified | 9 domains and 23 Pages exist and are published; a published Page is cited in Genie One (G5) |
 | Genie One ontology (J1, J2, K4 to K7) | verified | the trace lists 1 Page and 9 knowledge snippets; the corrected description is used; a synonym question matched the SQL (.258); an invented term was not invented (K5); the domain is mentioned (K6); a changed Page showed up (K7) |
-| B3 versus D (does a publish drop column comments?) | RESOLVED, with one loose end | `gold_publish_log` shows ALL 14 gold tables re-published by run `4451773098987...` (17:34 to 17:44; the id is cut off in the screenshot, and it is very likely the test Job's own run id) and, earlier, at least six `tix` tables (the screenshot shows only 20 rows) by run `3142446581163...` (17:02; probably an earlier run of the same test Job). The D check after a re-run still found 218 of 218 column comments (recorded in the first session). So the real publish keeps comments in your workspace, although the probe (B3) says an overwrite drops them. The probe and the publish use the same write, so why they differ is NOT explained. The `governance` task after every run stays: it is idempotent and covers either case |
+| B3 versus D (does a publish drop column comments?) | RESOLVED 2026-12-08, the earlier reading was WRONG | `DESCRIBE HISTORY` of `gold.tix_dim_event` shows each real publish as `CREATE OR REPLACE TABLE AS SELECT` (for example version 61, 19:07) followed by the next comment commit only when `governance` ran (version 62, 19:11). The lab experiment (step 2) showed why: a replace keeps only the comments that are in the incoming DataFrame, and the staging tables have none. So the real publish DID drop column comments, as the probe said; the earlier "218 of 218 survived" reading (test D) is unexplained and is not to be relied on. Fixed in Update 18 (the publish carries the contract comments); proved by Phase 10 |
 | K2 column-comment canary, K3 certification canary | INCONCLUSIVE | Genie One could not find the canary tables at all ("no table with canary in its name"), so neither input was tested. See the K2 and K3 notes in Phase 6 |
 | 6 gold tables in no data product | ASSIGNED in Update 15, not yet applied in the workspace | four to `tix-customer-engagement`, two to the new `tix-ml-features`. Check with the Phase 7 queries after the `tag` task has run |
 | Old catalog `mlb_dev` | you plan to drop it | nothing in the live Job, the pipeline code or the app refers to it. Only the old standalone notebooks in `src/notebooks/` default their `catalog` widget to `mlb_dev`, and some docstrings mention it |
@@ -67,14 +67,14 @@ Run `tix-platform-workspace-test` with `verify_run_id` = the run id from Phase 1
 |---|---|---|---|---|
 | B1 | `probe` | line `metric_view_with_measure` | PASS: metric views and `MEASURE()` work on this workspace | FAIL: send the message; metric views are the project's semantic layer, so this is the biggest unknown |
 | B2 | `probe` | line `measure_return_types` (INFO) | just record it | |
-| B3 | `probe` | line `comments_survive_a_publish_style_overwrite` | PASS: an overwrite keeps comments. FAIL: it drops them (the Job already re-applies them every run via `governance`) | |
+| B3 | `probe` | line `comments_survive_a_publish_style_overwrite` | PASS: an overwrite keeps comments. FAIL: it drops them (this is what your workspace showed, and the real publish does the same: see Phase 10 and Update 18) | |
 | B4 | `probe` | line `certification_tag_syntax` | PASS: the certify SQL is accepted | FAIL: no certification until fixed; send the message |
 | B6 | `probe` | lines `alter_set_tags_key_value`, `set_tag_key_only` (and the INFO line `tag_mixed_key_only_form_info`) | PASS on the first two: the `tag` task's two statement forms are accepted before the real run | FAIL: send the message; the tag SQL then needs another form |
 | B5 | `probe` | lines `row_filter_on_a_table`, `column_mask`, `metric_view_honours_the_row_filter` | record PASS/FAIL (needed for security work later, not for Ontology) | |
 | C1 | `readiness_static` | last lines `READINESS ok=.. gap=.. unknown=..` | gap=0 (the Job file check says UNKNOWN here because it is not on the Volume; that is expected) | send any GAP line |
 | C2 | `readiness_live_before` | lines under "Unity Catalog (live)" | OK on: tables exist, table and view comments present, column comments present, data_product tag present | GAP or UNKNOWN: send the whole line. UNKNOWN on a query means my information_schema query is wrong, which is useful to know |
 | C3 | `pipeline_rerun` | succeeds | | |
-| D | `readiness_live_after_publish` | the same lines as C2, now right after a re-run and BEFORE any governance or tag task. Then ALSO run `SELECT run_id, table_name, published_at FROM pipeline_mlb_dev.governance.gold_publish_log ORDER BY published_at DESC LIMIT 20` and check the test Job's run id appears for the gold tables | the run id is there (gold really was re-published) AND column comments still show OK: the real publish keeps column comments although the probe (B3) says an overwrite drops them | the run id is NOT there: the re-run skipped gold, so D proves nothing about comments. Known from the first run: the 5 metric views lose their tags on every run (CREATE OR REPLACE VIEW), gold tables keep theirs |
+| D | `readiness_live_after_publish` | the same lines as C2, now right after a re-run and BEFORE any governance or tag task. Then ALSO run `SELECT run_id, table_name, published_at FROM pipeline_mlb_dev.governance.gold_publish_log ORDER BY published_at DESC LIMIT 20` and check the test Job's run id appears for the gold tables | the run id is there (gold really was re-published). Column comments: on Update 17a and earlier expect them to be GONE here (the publish drops them; see Phase 10 for the direct SQL check, which is the reliable one). After Update 18 expect them present | the run id is NOT there: the re-run skipped gold, so D proves nothing about comments. Known from the first run: the 5 metric views lose their tags on every run (CREATE OR REPLACE VIEW), gold tables keep theirs |
 | E1 | `certify_dry_run` | `certification gate: open` or `CLOSED: <reason>`, then SET TAG statements printed | `open` | `CLOSED: no verification rows` means `verify` did not write rows for that run id; check Phase 1 A6 and the id |
 
 ## Phase 3. Certification, only if B4 passed and E1 said open
@@ -384,6 +384,54 @@ WHERE layer = 'gold' AND table_name IN ('tix_fact_ticket_transfer', 'fact_ticket
 
 What to bring back: R1 to R5 for `inc_a`, `inc_b` and `inc_f`; the Job run list of each pipeline Job (start, duration, status, queued or not); the T1 to T5 notes; the flicker counts; the three Genie answers; the manual golden check output; and which of the two triggers fired for which batch. I will turn that into `docs/INCREMENTAL_TEST.md` section 3 ("What we measured").
 
+## Phase 10. Update 18: does the publish now keep the column comments? (the check for the staging-comments fix)
+
+**The problem it fixes** (shown in your workspace on 2026-12-08, see `docs/PROJECT_CHANGES.md` Update 18): every gold publish wiped the column comments, and they came back only when the `governance` task ran later. **The fix:** the publish attaches the contract's column comments to the DataFrame it writes, reads the table back, and repairs anything missing. **What the sandbox proved:** the logic, against fakes that behave like Spark where it matters (a replace keeps only the comments in the incoming frame), with every part broken on purpose. **What only your workspace can prove:** that real Delta keeps comments that are attached this way. This phase is that proof. About 40 minutes, mostly Job time. Nothing here is destructive.
+
+The reliable measurement is this query. Save it, you will run it three times:
+```sql
+SELECT table_name, count(*) AS columns,
+       sum(CASE WHEN comment IS NULL OR comment = '' THEN 1 ELSE 0 END) AS without_comment
+FROM pipeline_mlb_dev.information_schema.columns
+WHERE table_schema = 'gold'
+GROUP BY table_name ORDER BY table_name;
+```
+(14 rows, 150 columns in total. `without_comment` is the number that matters. If this returns tables outside the 14, ignore them.)
+
+**Step 1. The control, BEFORE you apply Update 18 (recommended, 15 minutes).** It shows the problem in your own workspace with the code you have now, which is better evidence than my reading of the history.
+1. With Update 17a still synced, run the one-off Job `tix-platform-workspace-test` (leave `verify_run_id` blank). Its `pipeline_rerun` task is a pipeline run with NO `governance` task after it, and nothing else in that Job writes comments.
+2. When it has finished, run the query above and `SELECT version, timestamp, operation FROM (DESCRIBE HISTORY pipeline_mlb_dev.gold.tix_dim_event) ORDER BY version DESC LIMIT 5;`
+3. **Expected if my diagnosis holds:** `without_comment` equals `columns` for every table (150 in total), and the newest version is `CREATE OR REPLACE TABLE AS SELECT`. **If instead the tables still have their comments, STOP and send me both results:** the diagnosis would be incomplete and the fix would be solving the wrong thing.
+4. Run the `tix-platform` Job once (or just its `governance` task) to put the comments back before going on.
+
+**Step 2. Apply Update 18.** Unzip `Databricks_18.zip`, `py -m pytest -m "not spark"` (the count is in the newest `PROJECT_CHANGES.md` entry), then sync (`sync_to_volume`, no STOPPED). The next run of `lakehouse_tests` should show the same numbers as before: the new tests are Tier A and are not selected there.
+
+**Step 3. The same pipeline-only run, now with the fix.** Run `tix-platform-workspace-test` again. Open the output of its `pipeline_rerun` task and find the lines from the gold publish step. Each of the 14 tables should print one line like:
+
+`published gold.tix_dim_event: 48 rows; column comments carried through the replace 12/12`
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `carried through the replace N/N` on all 14 tables | real Delta keeps comments attached to the published DataFrame: the fix works by the clean route | go on to step 4 |
+| `carried 0/12, REPAIRED 12 with COMMENT ON COLUMN (the carry did not work for them)` | the carry does not take on this engine, but the safety net wrote the comments: end state is right, the fix is no better than `governance` | send me the lines; I will change the approach (write the comments on the staging table instead) |
+| `FAILED n` or a line naming a column | some comments could not be written | send me the lines |
+| the lines are missing | the new code did not run: the sync did not reach the Volume | re-sync and check `VERSION.json` |
+
+**Step 4. Measure.** Run the query again. **Pass:** `without_comment` is 0 for all 14 tables, right after a run that had no `governance` task. Then `SELECT version, timestamp, operation FROM (DESCRIBE HISTORY pipeline_mlb_dev.gold.tix_dim_event) ORDER BY version DESC LIMIT 5;` **Pass (clean route):** the newest commit is the `CREATE OR REPLACE TABLE AS SELECT` and there are no `CHANGE COLUMN` commits after it. (Under the repair route you would see about 12 `CHANGE COLUMN` commits seconds after the replace instead.)
+Also check the table comments are intact: `SELECT table_name, comment FROM pipeline_mlb_dev.information_schema.tables WHERE table_schema = 'gold' ORDER BY 1;` (14 non-empty comments; the fix does not touch them, the replace keeps the existing one).
+
+**Step 5. The normal Job.** Run `tix-platform` once. Expect: all tasks green; `governance` `applied 183 statements, 0 skipped` (or 164 without the certify tasks), `certify` open for this run, `readiness` with no new GAP. Compare the duration of the `pipeline` task with an earlier run: the publish now reads each table back, so a small increase is expected; send both numbers.
+
+**Results (fill in and bring back)**
+| Test | Result |
+|---|---|
+| P1 control: `without_comment` per table before the fix (total, and the newest history operation) | |
+| P2 Update 18 applied, `lakehouse_tests` numbers | |
+| P3 the 14 publish lines (carried / REPAIRED / FAILED) | |
+| P4 `without_comment` after the pipeline-only run (total) and the history top 5 | |
+| P5 table comments intact (count of non-empty) | |
+| P6 full `tix-platform` run: governance, certify, readiness, pipeline duration before and after | |
+
 ## Results sheet (copy this, fill it in, bring it back)
 
 Rows already known are filled in from the first session; change them if a later run disagrees.
@@ -398,13 +446,13 @@ Rows already known are filled in from the first session; change them if a later 
 | A6 verify | PASS | 8 of 8 generic checks; no --fixture by decision (Update 14) |
 | B1 metric_view_with_measure | PASS | |
 | B2 measure_return_types | INFO | decimal(22,2) and bigint |
-| B3 comments_survive overwrite | FAIL | the probe says an overwrite drops column comments; the real publish did not (see Where we are) |
+| B3 comments_survive overwrite | FAIL | the probe says an overwrite drops column comments, and the real publish does too (history, 2026-12-08); fixed in Update 18 |
 | B4 certification_tag_syntax | PASS | |
 | B5 row filter / column mask | PASS | |
 | B6 the two tag statement forms | PASS | tag task applied 26, 0 skipped with the two statements per object |
 | C1 readiness static | PASS | ok=9 gap=0 unknown=2 |
 | C2 readiness live (before) | GAP, explained | 6 tables are in no data product |
-| D readiness live after publish | PASS | gold WAS re-published (log) and 218 of 218 column comments survived; metric views lost their tags |
+| D readiness live after publish | PASS (reading doubtful) | gold WAS re-published (log); 218 of 218 column comments were read, which `DESCRIBE HISTORY` later contradicted for the publish itself; the metric views lost their tags. Re-checked in Phase 10 |
 | E1 certify dry run (open/CLOSED) | PASS | open with run id 789140845270741 |
 | E2 certify applied | PASS | 183 statements, 0 skipped |
 | E3 certified count | PASS | 19 (14 gold + 5 metric views) |
