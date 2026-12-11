@@ -3,9 +3,9 @@
 # MAGIC # D2. Does an official ODCS validator accept our contract?
 # MAGIC The repo's own notes say our ODCS structure was never validated with an official tool. This notebook does it for one contract, then for all of them.
 # MAGIC
-# MAGIC **Predict first:** our contracts say `apiVersion: v3.1.0`. Will `datacontract-cli` call `fbl_silver_team.yaml` valid? How many of the 54 contracts will pass?
+# MAGIC **Predict first:** our contracts say `apiVersion: v3.1.0`. Will `datacontract-cli` call `fbl_silver_team.yaml` valid? How many of the 51 non-Lahman contracts will pass?
 # MAGIC
-# MAGIC **Sandbox result (datacontract-cli 1.2.12, run on a Linux copy of the repo):** the team contract passes ("valid against ODCS v3.1.0") and **all 54 pass**. Not yet run in your workspace.
+# MAGIC **Sandbox result (datacontract-cli 1.2.12, run on a Linux copy of the repo):** the team contract passes ("valid against ODCS v3.1.0") and all 54 pass (51 non-Lahman plus 3 Lahman). **Your workspace run:** the team contract passed and **51 of 51** non-Lahman contracts passed (this notebook skips the three Lahman ones).
 # MAGIC
 # MAGIC Reads contracts from the synced Volume (read-only). Copies one into the lab folder so later notebooks can edit a COPY.
 

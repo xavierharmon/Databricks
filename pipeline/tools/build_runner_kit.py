@@ -24,7 +24,7 @@ def build_zip(dest: Path):
             for f in sorted(src.rglob("*.py")):
                 z.write(f, f"{pkg}/{f.relative_to(src)}")
         z.writestr("toolkit/__init__.py", "")
-        for name in ("generate_tix_data.py", "check_tix_data.py", "identity_reference.py", "catalog_tool.py", "stage_landing.py", "drip_landing.py", "train_models.py", "run_tests.py", "verify_run.py", "probe_workspace.py", "governance_sql.py", "ontology_readiness.py"):
+        for name in ("generate_tix_data.py", "check_tix_data.py", "identity_reference.py", "catalog_tool.py", "stage_landing.py", "drip_landing.py", "train_models.py", "run_tests.py", "verify_run.py", "probe_workspace.py", "governance_sql.py", "ontology_readiness.py", "dqx_check.py", "reject_outbox.py"):
             z.write(ROOT / "tools" / name, f"toolkit/{name}")      # the helper tools, runnable as Job tasks through run_tool.py
         for f in sorted((ROOT / "src" / "lib").glob("*.py")):          # every other module in lib: a new helper needs no list edit
             z.write(f, f"lib/{f.name}")

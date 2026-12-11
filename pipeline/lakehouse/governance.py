@@ -15,6 +15,8 @@ from lib import test_log as TL
 from lakehouse.errors import StageFailure
 from lib.contracts import (checksum, compile_all_rules, cprops, layer_of, lint, load_metric_view_definition, main_object, parse_yaml)
 from lib.dq_engine import QUARANTINE_DDL, RESULTS_DDL, RULES_DDL, STATS_DDL
+from lib.dq_outbox import OUTBOX_LOG_DDL
+from lib.dqx_shadow import COMPARISON_DDL
 
 STEP_LOG_DDL = "run_id STRING, step STRING, status STRING, started_at TIMESTAMP, ended_at TIMESTAMP, detail STRING"
 SCHEMAS = ["bronze", "silver", "gold", "gold_stage", "semantic", "governance"]
@@ -31,7 +33,8 @@ def ensure_objects(ctx):
                        ("pipeline_step_log", STEP_LOG_DDL),
                        ("dq_action_overrides", P.OVERRIDES_DDL), ("dq_policy_history", P.HISTORY_DDL), ("test_runs", TL.TEST_RUNS_DDL),
                        ("run_verification", TL.RUN_VERIFICATION_DDL),
-                       ("gold_audit_fingerprint", PG.FINGERPRINT_DDL), ("gold_publish_log", PG.PUBLISH_LOG_DDL)]:
+                       ("gold_audit_fingerprint", PG.FINGERPRINT_DDL), ("gold_publish_log", PG.PUBLISH_LOG_DDL),
+                       ("dqx_comparison", COMPARISON_DDL), ("dq_outbox_log", OUTBOX_LOG_DDL)]:
         s.sql(f"CREATE TABLE IF NOT EXISTS governance.{table} ({ddl})")
     s.sql("""CREATE OR REPLACE VIEW governance.v_dq_summary AS
         SELECT * FROM governance.dq_table_stats
@@ -39,6 +42,23 @@ def ensure_objects(ctx):
     s.sql("""CREATE OR REPLACE VIEW governance.v_dq_open_rejects AS
         SELECT run_id, source_table, row_id, rule_ids, payload, status, fix_notes
         FROM governance.dq_quarantine WHERE disposition = 'rejected' AND status = 'open'""")
+    s.sql("""CREATE OR REPLACE VIEW governance.v_dq_trend AS
+        SELECT run_id, checked_at, layer, table_name, rows_in, rows_deduped, rows_standardized, rows_warned, rows_rejected, rows_out,
+               CASE WHEN rows_in = 0 THEN NULL ELSE round(rows_rejected / rows_in, 4) END AS reject_rate
+        FROM governance.dq_table_stats""")
+    s.sql("""CREATE OR REPLACE VIEW governance.v_dq_rule_trend AS
+        SELECT run_id, checked_at, layer, table_name, rule_id, rule_type, action, violations, rows_checked,
+               CASE WHEN rows_checked = 0 THEN NULL ELSE round(violations / rows_checked, 4) END AS violation_rate
+        FROM governance.dq_rule_results""")
+    s.sql("""CREATE OR REPLACE VIEW governance.v_dqx_agreement AS
+        SELECT run_id, table_name,
+               count(*) AS rules, sum(CASE WHEN status = 'agree' THEN 1 ELSE 0 END) AS agree,
+               sum(CASE WHEN status = 'differ' THEN 1 ELSE 0 END) AS differ,
+               sum(CASE WHEN status = 'not_translated' THEN 1 ELSE 0 END) AS not_translated,
+               sum(coalesce(ours_only, 0)) AS ours_only_rows, sum(coalesce(dqx_only, 0)) AS dqx_only_rows, max(checked_at) AS checked_at
+        FROM governance.dqx_comparison
+        WHERE run_id = (SELECT run_id FROM governance.dqx_comparison ORDER BY checked_at DESC LIMIT 1)
+        GROUP BY run_id, table_name""")
     s.sql("""CREATE OR REPLACE VIEW governance.v_contract_status AS
         SELECT contract_id, name, version, status, layer, dataset, owner, loaded_at FROM governance.data_contracts""")
     s.sql("""CREATE OR REPLACE VIEW governance.v_contract_failures AS

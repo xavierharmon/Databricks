@@ -15,6 +15,13 @@
 # FAILURE ALERTS (Update 16): email_notifications.on_failure at Job level. Whether Free Edition sends them is NOT verified (docs.databricks.com/aws/en/jobs/notifications
 #   is silent on Free Edition); the docs also say job-level notifications are not sent for failed tasks that are retried, and no task here has retries.
 #
+# DQX SHADOW CHECK AND REJECT OUTBOX (Update 22): two report-only tasks after `pipeline`, nothing depends on them.
+#   `dqx` runs DQX beside our engine on the same rows and writes agree/differ per rule to governance.dqx_comparison. It uses its OWN serverless
+#   environment (`Dqx`, DQX pinned) so the other tasks never install it. If that environment cannot be built the task fails at start-up and the Job
+#   is red (the failure alert fires): delete the `dqx` task and the `Dqx` environment to remove it; nothing else changes. See docs/DQX_INTEGRATION.md.
+#   `outbox` writes the open rejected rows of this run to <pipeline-root>/outbox/<entity>/<run_id>_rejects.csv WITH the reasons, and logs it in
+#   governance.dq_outbox_log. It changes no pipeline table.
+#
 # READ BEFORE `bundle deploy`:
 #   * Deploying this file does NOT update your existing hand-made job. Without a bind, the bundle creates a SECOND job
 #     ("[dev <you>] tix-platform" in dev mode). Both would point at the same Volume and write the same tables.
@@ -245,6 +252,40 @@ resources:
               - pipeline_mlb_dev
               - --live
           environment_key: Default
+        - task_key: dqx
+          depends_on:
+            - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - dqx
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --run-id
+              - "{{job.run_id}}"
+          environment_key: Dqx
+        - task_key: outbox
+          depends_on:
+            - task_key: pipeline
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - outbox
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --run-id
+              - "{{job.run_id}}"
+          environment_key: Default
       queue:
         enabled: true
       email_notifications:
@@ -269,4 +310,9 @@ resources:
         - environment_key: Default
           spec:
             environment_version: "6"
+        - environment_key: Dqx
+          spec:
+            environment_version: "6"
+            dependencies:
+              - databricks-labs-dqx==0.17.2
       performance_target: PERFORMANCE_OPTIMIZED

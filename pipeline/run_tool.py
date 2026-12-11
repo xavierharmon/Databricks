@@ -10,6 +10,8 @@
     run_tool.py [--code-dir ...] verify    --catalog C --pipeline-root R --run-id ID [--fixture seed7]
     run_tool.py [--code-dir ...] governance --catalog C --pipeline-root R [--apply] [--certify --run-id ID]   (comments from contracts; gated certification)
     run_tool.py [--code-dir ...] readiness --pipeline-root R [--product fbl,tix] [--catalog C --live]   (report only: is what Ontology reads in place? never fails)
+    run_tool.py [--code-dir ...] dqx       --catalog C --pipeline-root R [--product fbl,tix] [--run-id ID] [--strict]   (DQX beside our engine, report only: tools/dqx_check.py)
+    run_tool.py [--code-dir ...] outbox    --catalog C --pipeline-root R [--run-id ID]   (write the rejected rows back out WITH reasons: tools/reject_outbox.py)
     run_tool.py [--code-dir ...] probe     --catalog C [--keep]     (what can this workspace do? see tools/probe_workspace.py)
     run_tool.py [--code-dir ...] catalog   --catalog-dir <folder> --contracts <folder> lint | render --out <folder> | tags-sql --catalog X | tags-apply --catalog X
 
@@ -22,7 +24,8 @@ import sys
 
 TOOLS = {"test": ("toolkit.run_tests", "main", "argv"), "verify": ("toolkit.verify_run", "main", "argv"), "probe": ("toolkit.probe_workspace", "main", "argv"), "governance": ("toolkit.governance_sql", "main", "argv"), "readiness": ("toolkit.ontology_readiness", "main", "argv"), "generate": ("toolkit.generate_tix_data", "main", "argv"), "stage": ("toolkit.stage_landing", "main", "argv"), "drip": ("toolkit.drip_landing", "main", "argv"),
          "check": ("toolkit.check_tix_data", "main", "path"), "identity": ("toolkit.identity_reference", "run", "path"),
-         "catalog": ("toolkit.catalog_tool", "main", "argv"), "train": ("toolkit.train_models", "main", "argv")}
+         "catalog": ("toolkit.catalog_tool", "main", "argv"), "train": ("toolkit.train_models", "main", "argv"),
+         "dqx": ("toolkit.dqx_check", "main", "argv"), "outbox": ("toolkit.reject_outbox", "main", "argv")}
 
 
 def _take(args, name):

@@ -65,6 +65,7 @@ first statements; it is older and also creates a table the runner no longer uses
 
 `docs/DATA_CONTRACTS.md` explains the contract format. A handbook that walks the Job task by task is being written in `docs/handbook/` (chapters 0 and 1 exist: how to use it, and the whole system with one row's journey).
 Hands-on labs for DQX, Genie Agents with benchmarks, and a "which tool catches which mistake" matrix are in `docs/labs/` (start with `docs/labs/README.md`). They are not part of the Job and are never synced.
+The DQX shadow check, the reject outbox (rejected rows sent back with their reasons) and the reject-rate views are described in `docs/DQX_INTEGRATION.md`.
 The notebook-era route (single notebooks, Lahman SQL, the lab handbook) was removed in Update 19; it is in `Databricks_19_removed.zip` and in git history.
 
 ## Data license

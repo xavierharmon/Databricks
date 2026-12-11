@@ -19,6 +19,38 @@ At the start of each working session attach your latest zip: the update is built
 
 ---
 
+## Update 22: 2026-12-11. DQX in the pipeline as a shadow check, a reject outbox and reject-rate views (no change to what the pipeline builds)
+This zip is Update 21 (the labs) plus the items below. Apply it instead of 21. **No table the pipeline builds, no contract, no rule, no transform and no semantic view changed.** The new Job tasks only read, and write to their own governance tables and an `outbox/` folder.
+
+**Why.** Your scope: check rules and custom expressions, quarantine / reject / warn bad data, send the bad records back to the source with the reason, and report how many there are over time. Replacing our engine with DQX is only safe once the two are shown to agree on your data, so this update builds the evidence and the missing pieces first: DQX runs beside our engine every run, rejected rows go back out with reasons, and there are views for the trend. The engine swap is a later step (docs/DQX_INTEGRATION.md section 8).
+
+**What changed.** 11 files added, 6 changed, 0 removed. 261 real files after (250 before).
+* Added `src/lib/dqx_adapter.py` (translates our compiled rules into DQX checks; pure Python; pins DQX 0.17.2), `src/lib/dqx_shadow.py` (runs both engines on the same rows and compares), `src/lib/dq_outbox.py` (writes rejected rows with reasons), `tools/dqx_check.py` and `tools/reject_outbox.py` (the `dqx` and `outbox` tools), `deploy/dqx_proof.job.yml` (a one-off Job that proves DQX installs and runs from a Job), `docs/DQX_INTEGRATION.md` (instructions, use cases, file list).
+* Added tests: `tests/test_dqx_adapter.py` (29, Tier A), `tests/test_dqx_check_cli.py` (3, Tier A), `tests/test_dqx_equivalence.py` (11, Tier B, needs DQX), `tests/test_dq_outbox.py` (9, Tier B).
+* Changed `lakehouse/governance.py` (two tables `dqx_comparison` and `dq_outbox_log`, three views `v_dq_trend`, `v_dq_rule_trend`, `v_dqx_agreement`), `run_tool.py` (registers `dqx` and `outbox`), `tools/build_runner_kit.py` (ships the two tools), `resources/tix_platform.job.yml` (tasks `dqx` and `outbox` after `pipeline`, new environment `Dqx` with DQX pinned), `README.md` (one line), this file.
+
+**What to expect when you run it.**
+* `py -m pytest -m "not spark"`: 230 passed here (Update 21: 198; plus 32). The 1 skipped is streamlit, not installed in my sandbox.
+* The 20 new Tier B tests need DQX (`py -m pip install databricks-labs-dqx==0.17.2`); they skip without it, which is expected.
+* The `dqx` task prints per entity: rows, rules, agree, differ, not translated, and writes one row per rule to `governance.dqx_comparison`. On the seed-7 FBL data in the sandbox: 25 rules agree, 0 differ, 6 not translated (batting 11/0/1, player 9/0/2, team 5/0/3).
+* The `outbox` task writes `outbox/<entity>/<run_id>_rejects.csv` and a line in `governance.dq_outbox_log`. Sandbox: 6 team, 10 player, 30 batting rows (the answer key's rejects), plus the tix rejects.
+* First time: run `deploy/dqx_proof.job.yml` as a one-off Job BEFORE editing the real Job (docs/DQX_INTEGRATION.md section 3).
+
+**Verified in the sandbox (Linux, local Spark, DQX 0.17.2), NOT in Databricks.**
+* **Equivalence.** For all seven translated rule types (not_null, no_nulls, allowed_values, range, custom, referential, unique_strict) DQX flags exactly the rows our engine flags, on a table built from NULLs, blanks, whitespace, boundaries, a NULL key, duplicate keys and a missing parent. 113 of the 150 rules in your contracts translate (95 of 115 silver rules); 37 do not, with a reason each (`unique`, `exact_duplicate`, `standardized`, `sql_audit`, `join_check`).
+* **End to end on the real FBL pipeline output:** 25 rules agree, 0 differ; the outbox reproduces 6, 10 and 30 rejected rows; a second outbox call writes nothing; the tools run through `run_tool.py` from a freshly built `lakehouse.zip`.
+* **Break-it-on-purpose** (each made a test fail): a wrong range bound, a not-null without trimming, an inverted allowed-value list, NULL keys treated as equal, a wrong criticality, a version mismatch between the adapter and the Job, an untranslatable type pretended to translate, an outbox that ignores status, an outbox that is not idempotent, a shadow run that skips our dedupe step. One mutation (NULL keys) was NOT caught at first, so the test data was strengthened with two rows sharing a NULL-containing key. The "wrong translation is reported" test first used a missing NULL guard and showed the guard is not needed (below), so it now uses a wrong boundary.
+
+**Findings.**
+* DQX's `sql_expression` does not flag a row whose condition evaluates to NULL; the NULL guards in the adapter are explicit, not required.
+* DQX's `is_unique` flags every row in a duplicate group; our `unique` keeps the first copy, so `unique` is deliberately not translated.
+* Passing a list of strings to DQX's `is_in_list` through metadata failed in the sandbox ("column `L` cannot be resolved"); allowed values are written as a SQL expression instead.
+* The silver stage already stores each rejected row exactly as delivered (`_raw`); that is what makes the outbox possible without any change to silver.
+
+**Not verified (needs your workspace).** That a Job environment installs DQX on Free Edition and that the tasks run from a script task (the proof Job answers this); run times on your data; the tix numbers (your Job generates tix data with other settings). If the `Dqx` environment cannot be built, the `dqx` task fails at start-up and the Job is red: delete the `dqx` task and the `Dqx` environment to remove it, nothing else changes.
+
+**Open decisions.** (1) I took "reject" to mean the rows our engine writes with disposition `rejected` (our `quarantine` action) and sent those back; if you want a separate reject action, that is a contract and engine change. (2) The outbox produces the file and a log line; how it reaches the source is yours. (3) Whether to start translating `unique` (needs a custom DQX check function). (4) When to start the engine swap: after `dqx_comparison` shows agreement on your data for a few runs.
+
 ## Update 21: 2026-12-10. Labs: DQX, Genie Agents and benchmarks, and a catch matrix (no pipeline change)
 This zip is Update 20 plus `docs/labs/` and two test files. Apply it instead of 20. **No pipeline code, contract, transform, SQL view, Job or sync setting changed.**
 
@@ -47,6 +79,13 @@ This zip is Update 20 plus `docs/labs/` and two test files. Apply it instead of 
 * DQX versus our quarantine on seed-7 bronze: team 6 versus 8 (overlap 5), player 39 versus 13 (overlap 13), batting 0 versus 31.
 * A real local run of the pipeline on the seed-7 fixture reproduces the golden numbers (2,319 ledger rows, 26,846.06, 3,112.75, closed 620 and 619). The 23 reference SQL groups were run against it; results are in the `seed7_result` column and in `GENIE_AGENTS_LAB.md`.
 * A trap found while writing the set: conversion for "journeys that saw a price drop" is 100 percent by construction (the dimension is always `no` for non-buyers).
+
+**Verified in your workspace (pasted by you):** D0, D1, D2 and D3.
+* D0: `pip install 'databricks-labs-dqx[datacontract]'` works on serverless through a package proxy and imports cleanly: DQX 0.17.2, datacontract-cli 1.2.12, databricks-sdk 0.122.0, pyspark 4.3.0.dev0+databricks.connect.19.1 (Spark Connect; the sandbox used pyspark 3.5.1 and sdk 0.175.0).
+* D1: in the split, a warning-only row stays in the good frame AND appears in the bad frame (bad = any error or warning); the sandbox agrees. The first version of the D1 answers said the good frame held only the clean row, which was wrong: I had read only the bad frame, and your run caught it.
+* D2: the team contract is valid against ODCS v3.1.0 and 51 of 51 non-Lahman contracts pass the official linter.
+* D3: identical to the sandbox: the team contract gives 8 rules (1 schema, 7 not-null); 46 of 51 contracts generate, 5 semantic contracts fail with `InvalidPhysicalTypeError`; totals 46 `has_valid_schema`, 368 `is_not_null`, 19 `sql_query`. DQX **skips our `fbl-dq-engine` rules with one WARNING each** (8 for the team contract). D3 now counts those warnings quietly (the all-contracts loop printed hundreds of lines and the notebook output was truncated); in the sandbox the count is 150, all ours.
+* D4 no longer calls `.cache()`, which serverless is believed (from memory, unverified) not to support.
 
 **Not verified (needs your workspace).** Everything on Databricks: whether `pip install` works on Free Edition, whether the Genie Agents Benchmarks tab and the evaluation API exist for you, whether an Agent accepts a metric view, every `MEASURE()` query in the notebooks, every notebook cell. The notebooks were written from the documentation and from sandbox runs of the same code, not run on serverless.
 

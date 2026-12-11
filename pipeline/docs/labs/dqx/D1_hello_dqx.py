@@ -37,10 +37,11 @@ print("BAD");  bad.show(truncate=False)
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Answers (sandbox, DQX 0.17.2)
-# MAGIC * **Good** frame: only `(1, 5)`.
-# MAGIC * **Bad** frame: `(2, 50)` with `_warnings = [qty_not_in_range]` and `(NULL, 3)` with `_errors = [id_is_null]`.
-# MAGIC * So in the split, a **warning row goes to the bad frame too** in this version: "warn" does not mean "kept in good". If your output differs, that is a finding about your DQX version: paste it.
+# MAGIC ## Answers (observed: your workspace on serverless, and the sandbox on pyspark 3.5.1; both agree)
+# MAGIC * **Good** frame: `(1, 5)` and `(2, 50)`. Only rows with an **error** are taken out of the good frame; a row with just a warning stays in it.
+# MAGIC * **Bad** frame: `(2, 50)` with `_warnings = [qty_not_in_range]` and `(NULL, 3)` with `_errors = [id_is_null]`. The bad frame holds every row that has an error OR a warning.
+# MAGIC * So a **warning-only row appears in BOTH frames**. Do not read "bad" as "rejected": for a reject count, filter `_errors IS NOT NULL`.
+# MAGIC * An earlier version of this notebook said the good frame holds only `(1, 5)`. That was wrong: it was written from the bad frame alone, and the first workspace run showed it.
 # MAGIC * The result columns are `_errors` and `_warnings` (arrays of structs: name, message, columns, filter, function, run_time, user_metadata).
 # MAGIC
-# MAGIC **Compare with our engine:** our silver stage has actions per rule (`quarantine`, `warn`, `dedupe`, `standardize`); `warn` there logs and keeps the row. DQX has two criticalities (`error`, `warn`) and the split decides placement.
+# MAGIC **Compare with our engine:** our silver stage has actions per rule (`quarantine`, `warn`, `dedupe`, `standardize`); `warn` there logs and keeps the row, which is also what DQX's good frame does with a warning row; the difference is that DQX lists that row in the bad frame as well. DQX has two criticalities (`error`, `warn`).

@@ -47,7 +47,7 @@ flagged_by_entity = {}
 for ent in ("team", "player", "batting"):
     rules = gen.generate_rules_from_contract(contract_file=f"{PIPELINE_ROOT}/contracts/source/fbl_source_{ent}.yaml",
                                              process_text_rules=False, generate_schema_validation=False)
-    out = engine.apply_checks_by_metadata(spark.table(f"{CATALOG}.bronze.fbl_{ent}"), rules).cache()
+    out = engine.apply_checks_by_metadata(spark.table(f"{CATALOG}.bronze.fbl_{ent}"), rules)      # no .cache(): serverless does not support it (from memory, unverified)
     flagged = {r["_row_id"] for r in out.filter(F.col("_errors").isNotNull() | F.col("_warnings").isNotNull()).select("_row_id").collect()}
     ours = {r.row_id for r in q.filter(F.col("source_table") == ent).select("row_id").collect()}
     per_rule = (out.select(F.explode_outer("_errors").alias("e")).select("e.name").groupBy("name").count().collect())

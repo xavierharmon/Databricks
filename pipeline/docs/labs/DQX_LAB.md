@@ -12,16 +12,16 @@ DQX needs nothing from the Genie track, and it uses no Genie quota. It checks da
 
 | Question | Result (sandbox) |
 |---|---|
-| Does an official ODCS validator accept our contracts? | **Yes: all 54** pass `datacontract lint` ("valid against ODCS v3.1.0"). This closes the "never validated with an official tool" gap at sandbox level |
+| Does an official ODCS validator accept our contracts? | **Yes.** Sandbox: all 54 pass `datacontract lint`. **Your workspace (D2): 51 of 51 non-Lahman pass**, the team contract "valid against ODCS v3.1.0". This closes the "never validated with an official tool" gap |
 | Does DQX 0.17.2 read `apiVersion: v3.1.0`? | Yes (it logged "Parsing ODCS v3.x contract ... (API v3.1.0)") |
 | How many of the 51 non-Lahman contracts generate rules? | **46 generate, 5 fail.** The five are the semantic contracts: `InvalidPhysicalTypeError`, a property has no `physicalType` |
 | What is generated? | 46 `has_valid_schema` + 368 `is_not_null` + 19 `sql_query`. **No explicit rules, no `is_unique`** |
 | Where do the 19 `sql_query` rules come from? | Our `rowCount` library metric (`mustBeGreaterThan: 0`) on the source contracts: our own standard-ODCS entries that DQX understands |
-| What happens to our own rules? | Our 150 `fbl-dq-engine` rules and 23 `fbl-semantic-checks` rules produce nothing: DQX reads only `engine: dqx` |
+| What happens to our own rules? | They are **skipped with a WARNING per rule** that names its description ("engine 'fbl-dq-engine' is not supported; only engine: dqx is supported"); generation continues. Your D3 output shows 8 skipped for the team contract. Sandbox: 150 skipped over the 46 contracts that generate, all `fbl-dq-engine`. The 23 `fbl-semantic-checks` entries are in the 5 semantic contracts that fail before that point |
 | Does `required: true` mean the same in both? | **No.** In our source contracts it means "column present in the file". DQX reads it as "not null". Eleven source columns have a silver twin with `required: false` (for example `nickname`, `mascot`); on the seed-7 bronze data DQX flags 39 of 42 player rows on `nickname` alone |
 | DQX versus our quarantine on bronze (seed 7) | team: DQX 6, ours 8, overlap 5. player: DQX 39, ours 13, overlap 13. batting: DQX 0, ours 31. Our counts include auto-corrected and warning rows |
 | Can an explicit `engine: dqx` rule be added? | Yes, in a copy: 8 rules become 9 with one `explicit`, and the copy still lints clean |
-| What does `split` do with a `warn` row? | In 0.17.2 it lands in the **bad** frame, unlike our `warn`, which keeps the row |
+| What does `split` do with a `warn` row? | A warning-only row **stays in the good frame and is also returned in the bad frame** (bad = any error or warning; good = no error). Seen in your workspace (D1) and the sandbox. My first version of this row said the warning row left the good frame: wrong, corrected |
 | Does DQX notice schema drift? | A renamed column made `has_valid_schema` flag all 2,319 rows (dataset-level check, no exception) |
 | Does DQX notice a negative fee and a duplicate id from generated rules alone? | **No** (0 rows flagged). With two hand-written rules (`is_not_less_than`, `is_unique`): 2 rows |
 
@@ -37,7 +37,7 @@ Order: D0, D1, D2, D3, D4, D5, D6. D7 belongs to Track J.
 |---|---|---|---|---|---|
 | D0 | `dqx/D0_install_and_import.py` | `%pip install 'databricks-labs-dqx[datacontract]'` on serverless, restart, import | Will pip reach PyPI from Free Edition? | `IMPORT OK` and four versions | pip error: paste it. Free Edition limits outbound access to trusted domains `[docs]` |
 | D1 | `D1_hello_dqx.py` | Two hand-written checks on three rows | Which rows are good, which bad, where do warnings go? | Output matches the answers cell | Another DQX version behaves differently: record it |
-| D2 | `D2_lint_the_contract.py` | Copy one contract to the lab folder, run the official linter on it and on all | Will ODCS 3.1.0 be accepted? How many of 54? | 54 of 54 (sandbox) | Paste each message |
+| D2 | `D2_lint_the_contract.py` | Copy one contract to the lab folder, run the official linter on it and on all | Will ODCS 3.1.0 be accepted? How many of 51? | 51 of 51 (your workspace) | Paste each message |
 | D3 | `D3_generate_rules.py` | Generate rules for the team contract, then for every contract | How many rules, which types, any from our engine, any uniqueness? | 8 rules (1 schema, 7 predefined), 46 of 51 contracts generate | A different count or a crash: paste it |
 | D4 | `D4_apply_to_bronze.py` | Apply the source-contract rules to bronze team, player, batting and compare with `governance.dq_quarantine`. List the `required` mismatches | Will DQX flag more or fewer rows than we quarantine? What will it do with `nickname`? | Table close to the sandbox table; 11 mismatches | Different numbers: paste both lists |
 | D5 | `D5_coverage_map.py` | Count our rule families, list DQX check functions, fill section 5 | none (this is reading) | A completed table | |
@@ -69,7 +69,7 @@ Actions on our rules: quarantine 95, fail 35, dedupe 16, standardize 3, warn 1.
 ## 6. Exit questions
 
 1. Does the library install and run on Free Edition?
-2. Does our ODCS 3.1 contract pass an official linter? (Sandbox: yes, 54 of 54.)
+2. Does our ODCS 3.1 contract pass an official linter? (Yes: 51 of 51 in your workspace.)
 3. Which of our rules does DQX generate unchanged, and which need an `engine: dqx` rewrite?
 4. On the same dirty data, where do DQX and our engine agree and disagree, and why? (Start with `required`.)
 5. Which actions have no DQX equivalent? (Sandbox expectation: `dedupe`, `standardize`, `fix`.)
@@ -84,10 +84,10 @@ Actions on our rules: quarantine 95, fail 35, dedupe 16, standardize 3, warn 1.
 
 | Step | PASS / FAIL / N/A | Paste |
 |---|---|---|
-| D0 install, four versions | | |
-| D1 output | | |
-| D2 lint, X of 54 | | |
-| D3 team rules, then totals | | |
+| D0 install, four versions | PASS | DQX 0.17.2, datacontract-cli 1.2.12, sdk 0.122.0, pyspark 4.3.0.dev0 (Spark Connect) |
+| D1 output | PASS | warning-only row is in BOTH frames |
+| D2 lint, X of 51 | PASS | 51 of 51 (workspace) |
+| D3 team rules, then totals | PASS | 8 rules (1 schema, 7 predefined); 46 generate, 5 fail; 46 / 368 / 19: identical to the sandbox |
 | D4 summary table and mismatch count | | |
 | D5 completed section 5 | | |
 | D6 before and after | | |

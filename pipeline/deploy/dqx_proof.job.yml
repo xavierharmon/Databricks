@@ -1,0 +1,52 @@
+# ONE-OFF Job (Update 22): proves in your workspace that DQX installs through a Job ENVIRONMENT and runs from a Python script task (not a notebook), BEFORE you add
+# the `dqx` task to the real tix-platform Job. Kept out of resources/ on purpose, like workspace_test.job.yml: paste it by hand
+# (Jobs > Create job > menu > Edit as YAML > paste what is under `resources:`), run it once after a `tix-platform` run has finished, then delete it.
+# What it does: `dqx_check` compares DQX with our engine on the silver rows (report only; writes governance.dqx_comparison) and `outbox_check` writes the open
+# rejected rows of the latest run to <pipeline-root>/outbox/. It changes no pipeline table. Do not run it while tix-platform is running.
+# If `dqx_check` fails before printing anything, the environment could not install DQX: paste the task's error text (that is the finding).
+resources:
+  jobs:
+    tix_platform_dqx_proof:
+      name: tix-platform-dqx-proof
+      tasks:
+        - task_key: dqx_check
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - dqx
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+              - --product
+              - fbl,tix
+              - --run-id
+              - "{{job.run_id}}"
+              - --require-dqx
+          environment_key: Dqx
+        - task_key: outbox_check
+          spark_python_task:
+            python_file: dbfs:/Volumes/pipeline_mlb_dev/governance/pipeline/run_tool.py
+            parameters:
+              - --code-dir
+              - /Volumes/pipeline_mlb_dev/governance/pipeline/code
+              - outbox
+              - --catalog
+              - pipeline_mlb_dev
+              - --pipeline-root
+              - /Volumes/pipeline_mlb_dev/governance/pipeline
+          environment_key: Default
+      queue:
+        enabled: true
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+        - environment_key: Dqx
+          spec:
+            environment_version: "6"
+            dependencies:
+              - databricks-labs-dqx==0.17.2
+      performance_target: PERFORMANCE_OPTIMIZED
